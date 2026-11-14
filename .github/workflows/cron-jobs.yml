@@ -1,14 +1,17 @@
 # Scheduled data jobs (architechture.md §8, T5.6). GitHub cron runs in UTC; MYT = UTC+8.
 # Needs repository secrets API_BASE (e.g. https://<api>.onrender.com/api/v1) and CRON_SECRET.
+# The API runs on localhost only for now, which GitHub can't reach, so the schedule is off and
+# a manual run without API_BASE skips. Locally: python scripts/run_job.py <job>.
+# To turn the schedule back on once the API is hosted, restore these under `on:`:
+#   schedule:
+#     - cron: "0 */3 * * *"   # warnings, every 3 h
+#     - cron: "0 22 * * *"    # forecast, 06:00 MYT
+#     - cron: "0 21 * * *"    # weather, 05:00 MYT
+#     - cron: "15 * * * *"    # news, traffic and flood, hourly
+#     - cron: "30 20 * * *"   # cleanup, 04:30 MYT (also keeps Supabase awake)
 name: Data jobs
 
 on:
-  schedule:
-    - cron: "0 */3 * * *"   # warnings, every 3 h
-    - cron: "0 22 * * *"    # forecast, 06:00 MYT
-    - cron: "0 21 * * *"    # weather, 05:00 MYT
-    - cron: "15 * * * *"    # news, traffic and flood, hourly
-    - cron: "30 20 * * *"   # cleanup, 04:30 MYT (also keeps Supabase awake)
   workflow_dispatch:
     inputs:
       job:
@@ -37,6 +40,10 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
+          if [ -z "$API_BASE" ]; then
+            echo "::notice::API_BASE is not set (the API runs on localhost only), so there is nothing to call."
+            exit 0
+          fi
           status=0
           for job in ${{ steps.pick.outputs.jobs }}; do
             echo "::group::$job"
