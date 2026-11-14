@@ -1,39 +1,29 @@
 # Nightly training and prediction (T6.3, T6.4, plan D2): runs here, not on Render, because
 # Render's free instance has 512 MB of RAM. Writes predictions and the model card to Supabase.
 # Needs the repository secret DATABASE_URL (the Supabase session pooler, port 5432).
-# The project runs locally for now, so the schedule is off (restore `schedule: [cron: "0 18 * * *"]`,
-# 02:00 MYT, to turn it back on). Locally: cd server, then python -m app.ml.models.
 name: Nightly predictions
 
 on:
+  schedule:
+    - cron: "0 18 * * *"  # 02:00 MYT
   workflow_dispatch:
 
 jobs:
   predict:
     runs-on: ubuntu-latest
-    # Secrets can't be read in `if:`; skip cleanly instead of failing when DATABASE_URL isn't set.
-    env:
-      HAS_DATABASE_URL: ${{ secrets.DATABASE_URL != '' }}
     timeout-minutes: 45
     defaults:
       run:
         working-directory: server
     steps:
-      - if: env.HAS_DATABASE_URL != 'true'
-        working-directory: .
-        run: echo "::notice::DATABASE_URL is not set, so there is nothing to train or predict."
-      - if: env.HAS_DATABASE_URL == 'true'
-        uses: actions/checkout@v4
-      - if: env.HAS_DATABASE_URL == 'true'
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: server/requirements*.txt
-      - if: env.HAS_DATABASE_URL == 'true'
-        run: pip install -r requirements-ml.txt
+      - run: pip install -r requirements-ml.txt
       - name: Train, evaluate and predict
-        if: env.HAS_DATABASE_URL == 'true'
         env:
           APP_ENV: production
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

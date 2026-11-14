@@ -1,17 +1,17 @@
 # Scheduled data jobs (architechture.md §8, T5.6). GitHub cron runs in UTC; MYT = UTC+8.
-# Needs repository secrets API_BASE (e.g. https://<api>.onrender.com/api/v1) and CRON_SECRET.
-# The API runs on localhost only for now, which GitHub can't reach, so the schedule is off and
-# a manual run without API_BASE skips. Locally: python scripts/run_job.py <job>.
-# To turn the schedule back on once the API is hosted, restore these under `on:`:
-#   schedule:
-#     - cron: "0 */3 * * *"   # warnings, every 3 h
-#     - cron: "0 22 * * *"    # forecast, 06:00 MYT
-#     - cron: "0 21 * * *"    # weather, 05:00 MYT
-#     - cron: "15 * * * *"    # news, traffic and flood, hourly
-#     - cron: "30 20 * * *"   # cleanup, 04:30 MYT (also keeps Supabase awake)
+# The jobs run here and write straight to Supabase, so no hosted API is needed (the API runs on
+# localhost only). Same code as `python scripts/run_job.py <job>` on a PC.
+# Needs repository secrets DATABASE_URL (the Supabase session pooler, port 5432),
+# GEMINI_API_KEY (news) and TOMTOM_API_KEY (traffic; skipped without it).
 name: Data jobs
 
 on:
+  schedule:
+    - cron: "0 */3 * * *"   # warnings, every 3 h
+    - cron: "0 22 * * *"    # forecast, 06:00 MYT
+    - cron: "0 21 * * *"    # weather, 05:00 MYT
+    - cron: "15 * * * *"    # news, traffic and flood, hourly
+    - cron: "30 20 * * *"   # cleanup, 04:30 MYT (also keeps Supabase awake)
   workflow_dispatch:
     inputs:
       job:
@@ -20,9 +20,13 @@ on:
         type: choice
         options: [warnings, forecast, weather, news, traffic, flood, priority, cleanup]
 
+concurrency:
+  group: data-jobs-${{ github.event.schedule || inputs.job }}
+
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Pick jobs for this schedule
         id: pick
@@ -35,20 +39,24 @@ jobs:
             "30 20 * * *")  echo "jobs=cleanup" >> "$GITHUB_OUTPUT" ;;
             *)              echo "jobs=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
           esac
-      - name: Call the API (the first call may wait while Render wakes up)
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+      - run: pip install -r server/requirements.txt
+      - name: Run the jobs
         env:
-          API_BASE: ${{ secrets.API_BASE }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_ENV: production
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: |
-          if [ -z "$API_BASE" ]; then
-            echo "::notice::API_BASE is not set (the API runs on localhost only), so there is nothing to call."
-            exit 0
-          fi
           status=0
           for job in ${{ steps.pick.outputs.jobs }}; do
             echo "::group::$job"
-            curl --fail-with-body --retry 3 --retry-delay 30 --max-time 900 -sS -X POST \
-              -H "X-Cron-Secret: $CRON_SECRET" "$API_BASE/internal/jobs/$job" || status=1
+            python scripts/run_job.py "$job" || status=1
             echo "::endgroup::"
           done
           exit $status

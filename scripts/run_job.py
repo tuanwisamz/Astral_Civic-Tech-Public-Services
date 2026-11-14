@@ -16,7 +16,10 @@ from app.ingest import maintenance, news, weather  # noqa: F401  (registers the 
 async def main(name: str) -> None:
     db.get_engine()
     async with db._sessionmaker() as session:
-        print(json.dumps(await ingest.run(session, name), indent=2, default=str))
+        result = await ingest.run(session, name)
+    print(json.dumps(result, indent=2, default=str))
+    if result["status"] != "OK":
+        sys.exit(1)  # so a failed job shows as failed in GitHub Actions
 
 
 if __name__ == "__main__":
