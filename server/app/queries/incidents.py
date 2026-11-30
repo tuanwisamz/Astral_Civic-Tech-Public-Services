@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import db
 from app.core.auth import CurrentUser
 from app.core.errors import ApiError
+from app.queries.segments import REFERRAL_STATUS
 from app.services import sla
 from app.services.incident_status import OPEN_STATUSES, allowed_next, check_transition
 
@@ -23,7 +24,7 @@ STATUS_TIMESTAMP = {
     "RESOLVED": "resolved_at",
 }
 
-SELECT = """
+SELECT = f"""
     i.id::text as id, i.ref_no, i.hazard_type, i.severity, i.status, i.source, i.source_url, i.confirmations,
     i.segment_id, i.description, i.photo_path, i.reported_by, i.reported_at, i.verified_at, i.assigned_at,
     i.mitigated_at, i.resolved_at, i.sla_temp_due_at, i.sla_perm_due_at, i.is_synthetic,
@@ -32,7 +33,8 @@ SELECT = """
     i.reporter_name, i.address, i.landmark, i.gps_lat, i.gps_lng, i.gps_accuracy_m, i.captured_at,
     ST_X(i.geom) as lng, ST_Y(i.geom) as lat,
     s.name as road_name, s.ref as road_ref, s.road_class, s.state_code, d.name as district,
-    o.name as owner, m.name as maintainer
+    o.name as owner, m.name as maintainer,
+    {REFERRAL_STATUS} as referral_status
 """
 FROM = """
     from incidents i
@@ -79,6 +81,7 @@ def view(r: dict, staff: bool, role: str = "public", now: datetime | None = None
         "district": r["district"],
         "owner": r["owner"],
         "maintainer": r["maintainer"],
+        "referral_status": r["referral_status"],
         "sla_due_at": iso(due),
         "sla_overdue": sla.is_overdue(r["status"], r["sla_temp_due_at"], r["sla_perm_due_at"], now),
         "is_synthetic": r["is_synthetic"],

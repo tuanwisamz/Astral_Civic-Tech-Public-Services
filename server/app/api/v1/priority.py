@@ -181,6 +181,7 @@ async def export(
             *[f"{c}_contribution" for c in COMPONENTS],
             "recommended_action",
             "refer_to",
+            "referral_status",
         ]
     )
     for i in items:
@@ -198,6 +199,7 @@ async def export(
                 *[i["components"][c]["contribution"] for c in COMPONENTS],
                 i["recommended_action"] or "",
                 "; ".join(i["refer_to"]),
+                i["referral_status"],
             ]
         )
     stamp = datetime.now(UTC).strftime("%Y%m%d")

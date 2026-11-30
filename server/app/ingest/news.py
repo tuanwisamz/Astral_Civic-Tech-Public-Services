@@ -74,9 +74,11 @@ Title: {title}
 Summary: {summary}"""
 
 
-def _feed_url(q: str, lang: str) -> str:
+def _feed_url(q: str, lang: str, window: tuple[date, date] | None = None) -> str:
+    """The last 3 days, or a past date window for the backfill (Google News `after:`/`before:`)."""
     ceid = "MY:ms" if lang == "ms" else "MY:en"
-    return f"https://news.google.com/rss/search?q={quote_plus(q + ' when:3d')}&hl={lang}-MY&gl=MY&ceid={ceid}"
+    q = f"{q} after:{window[0].isoformat()} before:{window[1].isoformat()}" if window else f"{q} when:3d"
+    return f"https://news.google.com/rss/search?q={quote_plus(q)}&hl={lang}-MY&gl=MY&ceid={ceid}"
 
 
 async def _geocode(session: AsyncSession, client: httpx.AsyncClient, query: str) -> tuple[float, float] | None:
@@ -122,47 +124,85 @@ def _published(entry) -> datetime | None:
     return datetime.fromtimestamp(calendar.timegm(t), UTC) if t else None
 
 
+def client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=30, follow_redirects=True, headers={"User-Agent": get_settings().nominatim_user_agent}
+    )
+
+
+async def candidates(
+    session: AsyncSession, http: httpx.AsyncClient, window: tuple[date, date] | None = None
+) -> list[tuple[str, dict]]:
+    """Keyword-matching items from every query's feed that no run has looked at yet."""
+    found: dict[str, dict] = {}
+    for q, lang in QUERIES:
+        r = await http.get(_feed_url(q, lang, window))
+        for e in feedparser.parse(r.text).entries:
+            title, summary = e.get("title", ""), re.sub(r"<[^>]+>", " ", e.get("summary", ""))
+            if e.get("link") and KEYWORDS.search(f"{title} {summary}"):
+                found.setdefault(
+                    e["link"],
+                    {
+                        "title": title,
+                        "summary": summary[:600],
+                        "source": e.get("source", {}).get("title"),
+                        "published": _published(e),
+                    },
+                )
+    seen = {r["url"] for r in await db.rows(session, "select url from news_items where url = any(:u)", u=list(found))}
+    return [(u, c) for u, c in found.items() if u not in seen]
+
+
+async def extract(session: AsyncSession, http: httpx.AsyncClient, item: dict) -> tuple[NewsExtraction, dict | None]:
+    """Gemini reads the title and summary; a hazard or accident is then geocoded and snapped to a
+    road. Returns the extraction and the road (None when not relevant or not found).
+    Raises ApiError when Gemini is unavailable."""
+    ex = await gemini.generate(
+        session,
+        get_settings().gemini_model_lite,
+        [PROMPT.format(title=item["title"], summary=item["summary"])],
+        NewsExtraction,
+    )
+    if not (ex.relevant and (ex.hazard_type or (ex.is_accident and (ex.deaths or ex.injuries)))):
+        return ex, None
+    query = ", ".join(p for p in (ex.road_name or ex.route_ref, ex.town, ex.state, "Malaysia") if p)
+    point = await _geocode(session, http, query) if query != "Malaysia" else None
+    return ex, (await _snap(session, *point) if point else None)
+
+
+async def record(session: AsyncSession, url: str, item: dict, extracted: dict | None, status: str, **links) -> None:
+    await session.execute(
+        text("""
+        insert into news_items (url, title, source, published_at, extracted, status, incident_id, accident_id)
+        values (:url, :title, :source, :pub, cast(:ex as jsonb), :status, cast(:inc as uuid), cast(:acc as uuid))
+        on conflict (url) do nothing"""),
+        {
+            "url": url,
+            "title": item["title"][:500],
+            "source": item["source"],
+            "pub": item["published"],
+            "ex": extracted,
+            "status": status,
+            "inc": links.get("incident_id"),
+            "acc": links.get("accident_id"),
+        },
+    )
+
+
 @job("news")
 async def news(session: AsyncSession) -> JobResult:
     settings = get_settings()
-    candidates: dict[str, dict] = {}
-    async with httpx.AsyncClient(
-        timeout=30, follow_redirects=True, headers={"User-Agent": settings.nominatim_user_agent}
-    ) as client:
-        for q, lang in QUERIES:
-            r = await client.get(_feed_url(q, lang))
-            for e in feedparser.parse(r.text).entries:
-                title, summary = e.get("title", ""), re.sub(r"<[^>]+>", " ", e.get("summary", ""))
-                if e.get("link") and KEYWORDS.search(f"{title} {summary}"):
-                    candidates.setdefault(
-                        e["link"],
-                        {
-                            "title": title,
-                            "summary": summary[:600],
-                            "source": e.get("source", {}).get("title"),
-                            "published": _published(e),
-                        },
-                    )
-        seen = {
-            r["url"]
-            for r in await db.rows(session, "select url from news_items where url = any(:u)", u=list(candidates))
-        }
-        new = [(u, c) for u, c in candidates.items() if u not in seen][:MAX_GEMINI_PER_RUN]
+    async with client() as http:
+        new = (await candidates(session, http))[:MAX_GEMINI_PER_RUN]
         linked = calls = 0
-        model = settings.gemini_model_lite
         for url, c in new:
             status, incident_id, accident_id, extracted = "IRRELEVANT", None, None, None
             try:
                 calls += 1
-                ex = await gemini.generate(
-                    session, model, [PROMPT.format(title=c["title"], summary=c["summary"])], NewsExtraction
-                )
+                ex, seg = await extract(session, http, c)
                 extracted = ex.model_dump()
                 if ex.relevant and (ex.hazard_type or (ex.is_accident and (ex.deaths or ex.injuries))):
                     status = "NEEDS_REVIEW"
-                    query = ", ".join(p for p in (ex.road_name or ex.route_ref, ex.town, ex.state, "Malaysia") if p)
-                    point = await _geocode(session, client, query) if query != "Malaysia" else None
-                    seg = await _snap(session, *point) if point else None
                     if seg:
                         status = "LINKED"
                         if ex.hazard_type:
@@ -194,7 +234,7 @@ async def news(session: AsyncSession) -> JobResult:
                                 values (:sid, :on, :d, :i, 'NEWS', :url, ST_SetSRID(ST_Point(:lng, :lat), 4326))
                                 returning id::text""",
                                 sid=seg["segment_id"],
-                                on=_date(ex.event_date, c["published"]),
+                                on=event_day(ex.event_date, c["published"]),
                                 d=ex.deaths,
                                 i=ex.injuries,
                                 url=url,
@@ -205,28 +245,13 @@ async def news(session: AsyncSession) -> JobResult:
             except ApiError:
                 await session.rollback()
                 continue  # Gemini unavailable: not stored, so the next run tries this item again
-            await session.execute(
-                text("""
-                insert into news_items (url, title, source, published_at, extracted, status, incident_id, accident_id)
-                values (:url, :title, :source, :pub, cast(:ex as jsonb), :status, cast(:inc as uuid), cast(:acc as uuid))
-                on conflict (url) do nothing"""),
-                {
-                    "url": url,
-                    "title": c["title"][:500],
-                    "source": c["source"],
-                    "pub": c["published"],
-                    "ex": extracted,
-                    "status": status,
-                    "inc": incident_id,
-                    "acc": accident_id,
-                },
-            )
+            await record(session, url, c, extracted, status, incident_id=incident_id, accident_id=accident_id)
             await session.commit()
     note = None if settings.reddit_client_id else "Reddit skipped: REDDIT_CLIENT_ID is not set"
     return JobResult(items=linked, quota_used=calls, note=note)
 
 
-def _date(value: str | None, fallback: datetime | None) -> date:
+def event_day(value: str | None, fallback: datetime | None) -> date:
     try:
         return date.fromisoformat(value) if value else (fallback or datetime.now(UTC)).date()
     except ValueError:

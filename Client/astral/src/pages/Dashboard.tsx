@@ -6,6 +6,7 @@ import { useApi } from '../app/auth'
 import { useScope } from '../app/scope'
 import { buttonClass } from '../components/ui/Button'
 import { HazardIcon } from '../components/ui/HazardIcon'
+import { ReferralStatus } from '../components/ui/ReferralStatus'
 import { RoutePlate } from '../components/ui/RoutePlate'
 import { ErrorBox, Loading } from '../components/ui/Status'
 import { formatNumber } from '../lib/format'
@@ -59,7 +60,7 @@ export default function Dashboard() {
                     <span className="font-condensed text-xl leading-tight font-semibold">{road.name ?? t('common.unnamedRoad')}</span>
                   </p>
                   {road.recommended_action && <p className="mt-1">{road.recommended_action}</p>}
-                  <p className="mt-0.5 text-sm text-road">{road.owner}, {road.district}</p>
+                  <p className="mt-0.5 text-sm text-road">{road.owner}, {road.district} <ReferralStatus status={road.referral_status} /></p>
                 </div>
                 <span className="font-condensed text-2xl leading-none font-semibold tabular"
                   aria-label={t('dashboard.score', { score: road.score.toFixed(1) })}>

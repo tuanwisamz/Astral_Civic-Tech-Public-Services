@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.errors import ApiError
 from app.ingest import maintenance, news, weather  # noqa: F401  (registers the jobs)
+from app.queries import priority as ranking
 from app.queries.incidents import iso
 from app.services import clerk, scope, usage
 from app.services.domain import STATES
@@ -44,6 +45,12 @@ class OverrideIn(BaseModel):
     owner_agency_id: str | None = None
     maintainer_agency_id: str | None = None
     reason: str = Field(min_length=3, max_length=500)
+    # What authoritative source the officer checked: road register, state road list, council map...
+    evidence: str = Field(min_length=3, max_length=300)
+
+
+class ConfirmIn(BaseModel):
+    evidence: str = Field(min_length=3, max_length=300)
 
 
 # --- users (spec §5.10) ---------------------------------------------------------------------
@@ -170,8 +177,8 @@ async def overrides(_: CurrentUser = Depends(require_role("admin")), session: As
     found = await db.rows(
         session,
         """
-        select jo.segment_id, s.name as road, s.ref, o.name as owner, m.name as maintainer, jo.reason, jo.created_by,
-               jo.created_at
+        select jo.segment_id, s.name as road, s.ref, o.name as owner, m.name as maintainer, jo.reason, jo.action,
+               jo.evidence, jo.created_by, jo.created_at
         from jurisdiction_overrides jo join road_segments s on s.id = jo.segment_id
         left join agencies o on o.id = jo.owner_agency_id left join agencies m on m.id = jo.maintainer_agency_id
         order by jo.created_at desc""",
@@ -194,17 +201,19 @@ async def add_override(
         raise ApiError(422, "VALIDATION_ERROR", "Give an owner or a maintainer")
     await session.execute(
         text("""
-        insert into jurisdiction_overrides (segment_id, owner_agency_id, maintainer_agency_id, reason, created_by)
-        values (:sid, cast(:o as uuid), cast(:m as uuid), :reason, :by)
+        insert into jurisdiction_overrides (segment_id, owner_agency_id, maintainer_agency_id, reason, created_by,
+                                            action, evidence)
+        values (:sid, cast(:o as uuid), cast(:m as uuid), :reason, :by, 'CORRECTED', :evidence)
         on conflict (segment_id) do update set owner_agency_id = excluded.owner_agency_id,
             maintainer_agency_id = excluded.maintainer_agency_id, reason = excluded.reason,
-            created_by = excluded.created_by, created_at = now()"""),
+            created_by = excluded.created_by, created_at = now(), action = 'CORRECTED', evidence = excluded.evidence"""),
         {
             "sid": body.segment_id,
             "o": body.owner_agency_id,
             "m": body.maintainer_agency_id,
             "reason": body.reason,
             "by": user.clerk_id,
+            "evidence": body.evidence,
         },
     )
     await session.execute(
@@ -212,6 +221,69 @@ async def add_override(
     )
     await session.commit()
     return {"segment_id": body.segment_id, "status": "saved"}
+
+
+@router.post("/jurisdiction/{segment_id}/confirm", status_code=201)
+async def confirm_owner(
+    segment_id: int,
+    body: ConfirmIn,
+    user: CurrentUser = Depends(require_role("admin", "officer")),
+    session: AsyncSession = Depends(get_session),
+):
+    """The officer checked the computed owner and maintainer against an authoritative source and
+    they are right: the referral stops being provisional. A road corrected earlier stays counted
+    as corrected; confirming it again only updates the evidence."""
+    sc = await scope.for_user(session, user)
+    await scope.ensure_segment_in_scope(session, sc, segment_id)
+    await session.execute(
+        text("""
+        insert into jurisdiction_overrides (segment_id, owner_agency_id, maintainer_agency_id, reason, created_by,
+                                            action, evidence)
+        select s.id, s.owner_agency_id, s.maintainer_agency_id, 'Confirmed as computed', :by, 'CONFIRMED', :evidence
+        from road_segments s where s.id = :sid
+        on conflict (segment_id) do update set evidence = excluded.evidence, created_by = excluded.created_by,
+            created_at = now()"""),
+        {"sid": segment_id, "by": user.clerk_id, "evidence": body.evidence},
+    )
+    await session.commit()
+    return {"segment_id": segment_id, "referral_status": "CONFIRMED"}
+
+
+PROVISIONAL_SQL = "not exists (select 1 from jurisdiction_overrides x where x.segment_id = s.id)"
+
+
+@router.get("/admin/jurisdiction-checks/summary")
+async def jurisdiction_checks(
+    user: CurrentUser = Depends(require_role("admin")), session: AsyncSession = Depends(get_session)
+):
+    """How much of the ownership has been checked, how often the computed answer was wrong (the
+    spec §10 accuracy figure), and the highest-priority roads still provisional."""
+    by_class = await db.rows(
+        session,
+        """
+        select s.road_class, count(*) as segments, count(jo.segment_id) as checked,
+               count(*) filter (where jo.action = 'CORRECTED') as corrected
+        from road_segments s left join jurisdiction_overrides jo on jo.segment_id = s.id
+        group by s.road_class order by count(*) desc""",
+    )
+    total = sum(r["segments"] for r in by_class)
+    checked = sum(r["checked"] for r in by_class)
+    corrected = sum(r["corrected"] for r in by_class)
+    sc = await scope.for_user(session, user)
+    profile = await ranking.default_profile(session)
+    first, _ = await ranking.rank(session, profile["weights"], sc.sql, PROVISIONAL_SQL, sc.params, limit=20)
+    return {
+        "segments": total,
+        "checked": checked,
+        "corrected": corrected,
+        "checked_share": round(checked / total, 4) if total else None,
+        "correct_share": round((checked - corrected) / checked, 4) if checked else None,
+        "by_class": by_class,
+        "check_first": [
+            {k: r[k] for k in ("segment_id", "name", "ref", "road_class", "district", "owner", "maintainer", "score")}
+            for r in first
+        ],
+    }
 
 
 # --- RTVM import (T1.7) ---------------------------------------------------------------------

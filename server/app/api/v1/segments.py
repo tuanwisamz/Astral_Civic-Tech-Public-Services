@@ -6,6 +6,7 @@ from app.core.auth import STAFF, CurrentUser, require_role
 from app.core.db import get_session
 from app.queries import priority as ranking
 from app.queries import segments
+from app.queries.incidents import iso
 from app.services import scope
 
 router = APIRouter(prefix="/segments", tags=["segments"])
@@ -21,6 +22,13 @@ def _agency(r: dict, prefix: str) -> dict:
             r["maintainer_contract_valid_to"].isoformat() if r["maintainer_contract_valid_to"] else None
         )
     return out
+
+
+def _check(r: dict) -> dict | None:
+    """Who checked this road's ownership, how, and against what (migration 0010). None = provisional."""
+    if r["referral_status"] != "CONFIRMED":
+        return None
+    return {"action": r["check_action"], "evidence": r["check_evidence"], "checked_at": iso(r["checked_at"])}
 
 
 @router.get("/search")
@@ -62,6 +70,8 @@ async def locate(
         "owner": _agency(r, "owner"),
         "maintainer": _agency(r, "maintainer"),
         "jurisdiction_source": r["jurisdiction_source"],
+        "referral_status": r["referral_status"],
+        "check": _check(r),
     }
 
 
@@ -165,6 +175,8 @@ async def analysis(
     return {
         "segment_id": segment_id,
         **segments.summary(seg),
+        "jurisdiction_source": seg["jurisdiction_source"],
+        "check": _check(seg),
         "length_km": round(length_km, 2),
         "pothole_frequency": {
             "per_km_per_month": round(total_potholes / length_km / months, 2),
@@ -238,5 +250,6 @@ async def detail(
         "tree_cover": float(r["tree_cover"]) if r["tree_cover"] is not None else None,
         "criticality": float(r["criticality"]) if r["criticality"] is not None else None,
         "jurisdiction_source": r["jurisdiction_source"],
+        "check": _check(r),
         "geometry": r["geometry"],
     }

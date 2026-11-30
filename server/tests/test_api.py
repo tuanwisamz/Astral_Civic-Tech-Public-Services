@@ -104,10 +104,66 @@ def test_override_wins_over_computed_owner(api):
             "segment_id": 3,
             "owner_agency_id": "10000000-0000-4000-8000-000000000002",
             "reason": "Handed over to JKR",
+            "evidence": "JKR Perak state road list 2026",
         },
     )
     assert res.status_code == 201
     assert admin.get("/api/v1/segments/3").json()["owner"]["name"] == "JKR Daerah Kinta"
+
+
+# --- provisional referrals (judge feedback) -------------------------------------------------
+
+
+def test_referrals_start_provisional_everywhere(api):
+    # api() switches the signed-in role for every client, so each role's calls are grouped.
+    assert api().get("/api/v1/segments/locate", params=ON_FT1).json()["referral_status"] == "PROVISIONAL"
+    officer = api("officer", "A")
+    assert officer.get("/api/v1/segments/1").json()["check"] is None
+    assert {i["referral_status"] for i in officer.get("/api/v1/priority").json()["items"]} == {"PROVISIONAL"}
+    feats = officer.get("/api/v1/map/segments", params={"bbox": "100,1,105,7", "zoom": 15}).json()["features"]
+    assert {f["properties"]["referral_status"] for f in feats} == {"PROVISIONAL"}
+    assert officer.get("/api/v1/priority/export").text.splitlines()[0].endswith(",refer_to,referral_status")
+
+
+def test_confirming_an_owner_ends_the_provisional_referral(api):
+    officer = api("officer", "A")
+    res = officer.post("/api/v1/jurisdiction/1/confirm", json={"evidence": "JKR federal road register"})
+    assert res.status_code == 201
+    ranked = {i["segment_id"]: i["referral_status"] for i in officer.get("/api/v1/priority").json()["items"]}
+    assert ranked[1] == "CONFIRMED" and ranked[2] == "PROVISIONAL"
+    body = api().get("/api/v1/segments/locate", params=ON_FT1).json()
+    assert body["referral_status"] == "CONFIRMED" and body["owner"]["name"] == "JKR Daerah Kinta"
+    assert body["check"]["action"] == "CONFIRMED" and body["check"]["evidence"] == "JKR federal road register"
+
+
+def test_confirming_needs_evidence_and_the_officers_own_area(api):
+    assert api("officer", "A").post("/api/v1/jurisdiction/1/confirm", json={}).status_code == 422
+    out = api("officer", "KUL").post("/api/v1/jurisdiction/1/confirm", json={"evidence": "Site visit"})
+    assert out.status_code == 403
+    no_evidence = api("admin").post(
+        "/api/v1/admin/jurisdiction-overrides", json={"segment_id": 3, "owner_agency_id": None, "reason": "x y z"}
+    )
+    assert no_evidence.status_code == 422
+
+
+def test_check_summary_counts_corrections_and_lists_roads_to_check(api):
+    admin = api("admin")
+    admin.post("/api/v1/jurisdiction/1/confirm", json={"evidence": "JKR federal road register"})
+    admin.post(
+        "/api/v1/admin/jurisdiction-overrides",
+        json={
+            "segment_id": 3,
+            "owner_agency_id": "10000000-0000-4000-8000-000000000002",
+            "reason": "Handed over to JKR",
+            "evidence": "JKR Perak state road list 2026",
+        },
+    )
+    # Confirming a corrected road again keeps it counted as a correction.
+    admin.post("/api/v1/jurisdiction/3/confirm", json={"evidence": "Site visit"})
+    body = admin.get("/api/v1/admin/jurisdiction-checks/summary").json()
+    assert body["checked"] == 2 and body["corrected"] == 1 and body["correct_share"] == 0.5
+    assert {r["segment_id"] for r in body["check_first"]}.isdisjoint({1, 3})
+    assert sum(r["segments"] for r in body["by_class"]) == body["segments"]
 
 
 def test_search_by_route_number(api):

@@ -29,7 +29,13 @@ export interface TopRoad {
   score: number
   recommended_action: string | null
   refer_to: string[]
+  referral_status: ReferralStatus
 }
+
+/** PROVISIONAL until an officer checks the ownership against an authoritative source (migration 0010). */
+export type ReferralStatus = 'PROVISIONAL' | 'CONFIRMED'
+
+export interface OwnershipCheck { action: 'CONFIRMED' | 'CORRECTED'; evidence: string | null; checked_at: string | null }
 
 export interface DashboardSummary {
   scope: { state: string | null; state_name: string | null; district: string | null; district_name: string | null }
@@ -55,6 +61,7 @@ export interface IncidentProps {
   district: string | null
   owner: string
   maintainer: string
+  referral_status: ReferralStatus
   sla_due_at: string | null
   sla_overdue: boolean
   is_synthetic: boolean
@@ -98,6 +105,7 @@ export interface SegmentProps {
   district: string
   owner: string
   maintainer: string
+  referral_status: ReferralStatus
 }
 
 export interface PredictionProps {
@@ -138,6 +146,7 @@ export interface PriorityItem {
   components: Record<Component, { value: number; contribution: number; estimated: boolean }>
   recommended_action: string | null
   refer_to: string[]
+  referral_status: ReferralStatus
 }
 
 export interface PriorityList {
@@ -172,6 +181,8 @@ export interface LocateResult {
   owner: Agency
   maintainer: Agency
   jurisdiction_source: string
+  referral_status: ReferralStatus
+  check: OwnershipCheck | null
 }
 
 export interface SegmentAnalysis {
@@ -183,6 +194,9 @@ export interface SegmentAnalysis {
   state: { code: string; name: string }
   owner: string
   maintainer: string
+  referral_status: ReferralStatus
+  jurisdiction_source: string
+  check: OwnershipCheck | null
   length_km: number
   pothole_frequency: { per_km_per_month: number; recurrence_days: number | null; series: { month: string; count: number }[] }
   traffic: { adt: number; heavy_pct: number | null; adt_source: string; estimated: boolean; congestion_series: { date: string; avg_ratio: number }[] }
@@ -257,6 +271,34 @@ export interface ReportStatus {
   timeline: { status: IncidentStatus; at: string }[]
 }
 
+interface Metric { pr_auc: number; brier: number }
+
+/** model_versions.metrics: top-level numbers are the untouched test period (models.py train_hazard). */
+export interface ModelMetrics {
+  pr_auc?: number
+  brier?: number
+  baseline_pr_auc?: number | null
+  baseline_brier?: number | null
+  chosen?: 'model' | 'baseline'
+  selected_on?: string
+  split?: { train_from: string; train_to: string; valid_from: string; valid_to: string; test_from: string; test_to: string; gap_days: number }
+  valid?: { model: Metric | null; baseline: Metric | null }
+  test_by_horizon?: Record<string, Partial<Metric> & { base_rate: number | null; top10_capture: number | null }>
+  test_pr_auc_ci?: [number, number] | null
+  top10_capture?: number | null
+  real_check?: RealCheck
+}
+
+/** Real hazards from the news backfill, scored with past data only (models.py real_check). */
+export interface RealCheck {
+  n: number
+  enough: boolean
+  median_percentile: number | null
+  top20_share: number | null
+  top20_ci: [number, number] | null
+  baseline_top20_share: number | null
+}
+
 export interface ModelCard {
   models: {
     hazard_type: HazardType
@@ -265,7 +307,7 @@ export interface ModelCard {
     trained_at: string | null
     training_rows: number
     synthetic_share: number | null
-    metrics: Record<string, number | string>
+    metrics: ModelMetrics
     features: string[]
     limitations: string
   }[]

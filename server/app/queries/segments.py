@@ -11,15 +11,21 @@ NOT_ON_ROAD = (
     "and main roads elsewhere."
 )
 
+# Ownership from OSM tags or fallback rules stays provisional until an officer checks it against an
+# authoritative source (migration 0010). Needs the jurisdiction_overrides join as `jo`.
+REFERRAL_STATUS = "(case when jo.segment_id is null then 'PROVISIONAL' else 'CONFIRMED' end)"
+
 # One segment with everything a drawer or a report needs: names of its owner and maintainer,
 # its district and state. Joined once here so every endpoint returns the same shape.
-SEGMENT_SELECT = """
+SEGMENT_SELECT = f"""
     s.id as segment_id, s.name, s.ref, s.road_class, s.federal_category, s.osm_highway, s.surface,
     s.lanes, s.length_m, s.adt, s.heavy_pct, s.adt_source, s.karst, s.ex_mining, s.tree_cover,
     s.criticality, s.jurisdiction_source, s.state_code, st.name as state_name, s.district_id,
     d.name as district, o.id as owner_id, o.name as owner, o.type as owner_type, o.contact as owner_contact,
     m.id as maintainer_id, m.name as maintainer, m.type as maintainer_type,
-    m.last_verified as maintainer_last_verified, m.contract_valid_to as maintainer_contract_valid_to
+    m.last_verified as maintainer_last_verified, m.contract_valid_to as maintainer_contract_valid_to,
+    {REFERRAL_STATUS} as referral_status,
+    jo.action as check_action, jo.evidence as check_evidence, jo.created_at as checked_at
 """
 SEGMENT_JOINS = """
     left join states st on st.code = s.state_code
@@ -42,6 +48,7 @@ def summary(r: dict) -> dict:
         "state": {"code": r["state_code"], "name": r["state_name"]},
         "owner": r["owner"],
         "maintainer": r["maintainer"],
+        "referral_status": r["referral_status"],
         "length_km": round(float(r["length_m"] or 0) / 1000, 2),
     }
 

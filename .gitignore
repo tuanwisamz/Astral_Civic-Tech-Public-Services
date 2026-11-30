@@ -1,8 +1,11 @@
 # Put docs and .env folder in here
-docs/
+docs/*
+!docs/about.md
+!docs/architechture.md
 .env
 .env.*
 !.env.example
+Astral Evaluation.pdf
 
 # Python
 .venv/

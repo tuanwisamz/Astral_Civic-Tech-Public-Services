@@ -12,9 +12,11 @@ import type { Agency, IncidentProps, LocateResult, PredictionProps, RoadClass, S
 import { Button, buttonClass } from '../ui/Button'
 import { HazardLabel } from '../ui/HazardIcon'
 import { RoutePlate } from '../ui/RoutePlate'
+import { ReferralStatus } from '../ui/ReferralStatus'
 import { DemoBadge, ErrorBox } from '../ui/Status'
 import { Term } from '../ui/Term'
 import { useToast } from '../ui/Toast'
+import { OwnershipCheck } from './OwnershipCheck'
 
 export type Selection =
   | { kind: 'incident'; props: IncidentProps }
@@ -155,7 +157,7 @@ function IncidentDetail({ props, staff, canEdit }: { props: IncidentProps; staff
         <Row label={t('drawer.status')}>{t(`status.${inc.status}`)}</Row>
         <Row label={t('drawer.owner')}>{inc.owner}</Row>
         <Row label={t('drawer.maintainer')}>{inc.maintainer}</Row>
-        {inc.refer_to && <Row label={t('drawer.referTo')}>{list(inc.refer_to)}</Row>}
+        {inc.refer_to && <Row label={t('drawer.referTo')}>{list(inc.refer_to)} <ReferralStatus status={inc.referral_status} /></Row>}
         {inc.assigned_agency && <Row label={t('drawer.assignedTo')}>{inc.assigned_agency}</Row>}
         <Row label={<Term name="SLA">{t('drawer.sla')}</Term>}>
           <span className={inc.sla_overdue ? 'font-semibold text-overdue' : ''}>
@@ -188,7 +190,7 @@ function IncidentDetail({ props, staff, canEdit }: { props: IncidentProps; staff
   )
 }
 
-function SegmentDetail({ p }: { p: SegmentProps }) {
+function SegmentDetail({ p, canEdit }: { p: SegmentProps; canEdit: boolean }) {
   const { t } = useTranslation()
   return (
     <>
@@ -199,13 +201,14 @@ function SegmentDetail({ p }: { p: SegmentProps }) {
         <Row label={t('drawer.owner')}>{p.owner}</Row>
         <Row label={t('drawer.maintainer')}>{p.maintainer}</Row>
       </dl>
+      <OwnershipCheck key={p.segment_id} segmentId={p.segment_id} status={p.referral_status} canEdit={canEdit} />
       <Link to={`/analysis/${p.segment_id}`} className={buttonClass('quiet', 'mt-4 px-0')}>{t('drawer.openAnalysis')}</Link>
     </>
   )
 }
 
 /** "Who maintains this road?" (FR-MAP-06), for anyone who clicks a road. */
-function RoadDetail({ p }: { p: LocateResult }) {
+function RoadDetail({ p, canEdit }: { p: LocateResult; canEdit: boolean }) {
   const { t } = useTranslation()
   const contact = p.owner.contact && Object.entries(p.owner.contact).filter(([k]) => k !== 'note')
   return (
@@ -223,7 +226,7 @@ function RoadDetail({ p }: { p: LocateResult }) {
         </Row>
         {contact && contact.length > 0 && <Row label={t('drawer.contact')}>{contact.map(([k, v]) => <span key={k} className="block">{v}</span>)}</Row>}
       </dl>
-      {p.jurisdiction_source === 'RULE' && <p className="mt-3 text-sm text-road">{t('drawer.ruleBased')}</p>}
+      <OwnershipCheck key={p.segment_id} segmentId={p.segment_id} status={p.referral_status} check={p.check} basis={p.jurisdiction_source} canEdit={canEdit} />
     </>
   )
 }
@@ -259,9 +262,9 @@ export function Drawer({ selection, staff, canEdit, onClose }: { selection: Sele
       <button type="button" onClick={onClose} aria-label={t('drawer.close')}
         className="absolute top-3 right-3 min-h-11 min-w-11 rounded text-2xl leading-none text-road hover:bg-concrete">×</button>
       {selection.kind === 'incident' && <IncidentDetail key={selection.props.id} props={selection.props} staff={staff} canEdit={canEdit} />}
-      {selection.kind === 'segment' && <SegmentDetail p={selection.props} />}
+      {selection.kind === 'segment' && <SegmentDetail p={selection.props} canEdit={canEdit} />}
       {selection.kind === 'prediction' && <PredictionDetail p={selection.props} />}
-      {selection.kind === 'road' && <RoadDetail p={selection.props} />}
+      {selection.kind === 'road' && <RoadDetail p={selection.props} canEdit={canEdit} />}
     </aside>
   )
 }

@@ -162,6 +162,7 @@ async def dashboard_summary(
                     "score",
                     "recommended_action",
                     "refer_to",
+                    "referral_status",
                 )
             }
             for t in top

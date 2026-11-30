@@ -1,0 +1,669 @@
+# Smart Analysis Road — Architecture
+
+## 1. Tech Stack
+
+### Frontend
+
+- React + Vite + Tailwind (TypeScript)
+- Map: Leaflet + react-leaflet, OpenStreetMap tiles (dev) or TomTom tiles (within the free 50k tiles/day); leaflet.markercluster; leaflet.heat (P1)
+- Charts: Recharts
+- Data fetching: TanStack Query
+- Routing: React Router
+- Auth UI: @clerk/clerk-react hooks (`useSignIn`, `useSignUp`) behind our own Sign in, Register and Forgot password pages; Clerk's prebuilt forms are not used
+- Fonts: Barlow and Barlow Condensed, self-hosted with @fontsource (no external font request)
+- i18n: react-i18next (EN / BM)
+- Image compression: browser-image-compression (≤ 1280 px, WebP, about 150 KB)
+
+### Backend
+
+- FastAPI (Python 3.11) + Uvicorn
+- Database access: SQLAlchemy 2 + GeoAlchemy2 + asyncpg, connecting to Supabase Postgres through its pooler
+- Pydantic v2 schemas
+- Clerk login-token (JWT) verification against Clerk's public keys (PyJWT)
+- ML: scikit-learn, pandas, joblib, shap (optional)
+- Geo: shapely, pyproj, pyrosm
+- HTTP and feeds: httpx, feedparser
+- AI SDK: google-genai
+- Rate limiting: slowapi
+
+### Database
+
+- Supabase (free plan): Postgres + **PostGIS** extension, plus a Storage bucket `report-photos` (private)
+
+### Auth
+
+- Clerk (free Hobby plan)
+- Roles stored in `publicMetadata`: `role`, `state_code`, `district_id`, `agency_id`
+- Clerk settings: email address required, password on, email verification by 6-digit code, Google social connection, password reset by email code, self-sign-up on. New sign-ups have no role and are treated as `public`; an admin assigns staff roles
+
+### API
+
+- **AI model: Gemini** (Google AI Studio free tier)
+  - `gemini-3.6-flash`: photo classification and the assistant agent (function calling)
+  - `gemini-3.5-flash-lite`: news extraction and explanations (bulk, cheap)
+  - Do **not** use `gemini-2.5-*` (scheduled shutdown 16 Oct 2026). Keep model IDs in environment variables.
+- **Machine learning:** one gradient-boosting classifier per hazard (scikit-learn), with a rule-based baseline until enough labelled data exists
+- **AI agent:** Gemini "Decision Assistant" with read-only function tools
+- **External APIs:** data.gov.my, Open-Meteo, TomTom Traffic, Nominatim, Google News RSS, Reddit API
+
+### Hosting (free)
+
+- Frontend: Netlify or Vercel (free)
+- Backend: Render free web service (sleeps when idle) or Hugging Face Spaces (Docker)
+- Scheduler: GitHub Actions cron calls `/internal/jobs/*`, which also keeps Supabase from pausing
+
+---
+
+## 2. System Context
+
+```mermaid
+flowchart LR
+  subgraph Users
+    P[Public reporter<br/>mobile web]
+    O[JKR officer / stakeholder / admin<br/>dashboard]
+  end
+  FE[React + Vite + Tailwind<br/>Netlify / Vercel]
+  CL[Clerk Auth]
+  BE[FastAPI backend<br/>Render free]
+  DB[(Supabase Postgres + PostGIS)]
+  ST[(Supabase Storage<br/>report photos)]
+  GM[Gemini API<br/>3.6 Flash / 3.5 Flash-Lite]
+  ML[scikit-learn models<br/>joblib in backend]
+  subgraph Free external data
+    OSM[OpenStreetMap / Geofabrik / Nominatim]
+    MET[data.gov.my weather, warnings, flood]
+    OM[Open-Meteo rainfall & wind]
+    TT[TomTom Traffic Flow]
+    NEWS[News RSS + Reddit]
+  end
+  GH[GitHub Actions cron]
+
+  P --> FE
+  O --> FE
+  FE <--> CL
+  FE -->|Bearer JWT| BE
+  BE --> DB
+  BE --> ST
+  BE --> GM
+  BE --> ML
+  BE --> OSM
+  BE --> MET
+  BE --> OM
+  BE --> TT
+  BE --> NEWS
+  GH -->|X-Cron-Secret| BE
+```
+
+---
+
+## 3. System Modules
+
+- **User Dashboard** for JKR officers, stakeholder viewers and admins.
+- **Public Report Portal** for citizens (mobile-first).
+- **Account pages** (Sign in, Register, Forgot password) shared by both, in the same design (§4.6).
+- **Ingestion & AI pipeline**, running in the background on a schedule.
+- **Prediction & Priority engines**, run nightly and on demand.
+
+---
+
+## 4. User Dashboard
+
+**Layout**
+
+- Left nav: Dashboard · Live Map · Zones · Road Analysis · Prioritized Roads · Assistant (P1) · Admin
+- Top bar: scope selector (State › District), data-freshness label, EN/BM toggle, user menu
+
+### 4.1 Live Map — colour code and 2 modes
+
+| Hazard      | Colour | Hex       | Icon shape                             |
+| ----------- | ------ | --------- | -------------------------------------- |
+| Pothole     | Grey   | `#6B7280` | Circle with crack glyph, white outline |
+| Fallen tree | Green  | `#16A34A` | Tree glyph                             |
+| Sinkhole    | Brown  | `#8B4513` | Inverted-triangle / hole glyph         |
+
+All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are used on markers, charts, filter chips and the legend.
+
+**Current view**
+
+- Data: `GET /map/incidents`, reloaded for the visible map area (300 ms debounce after panning).
+- Markers cluster below zoom 13; each cluster shows a small pie of the hazard mix.
+- Status outline:
+  - Dashed = reported / unverified
+  - Solid = verified / assigned
+  - Hollow = mitigated
+  - Resolved incidents are hidden by default (toggle to show)
+- Overdue SLA adds a small red dot.
+
+**Prediction view**
+
+- Data: `GET /map/predictions`.
+- Segments are drawn as lines in the hazard colour; width (2–8 px) and opacity (0.3–1.0) scale with probability.
+- Only Medium risk and above is shown by default.
+- Controls: hazard chips (multi-select), horizon toggle 7 / 30 days, optional "show current incidents on top".
+
+**Drawer (click any marker or segment)**
+
+- Photo, severity, status stepper, SLA countdown
+- Owner agency and maintainer (concessionaire)
+- Priority score, recommended action
+- Officer actions
+
+### 4.2 Zones
+
+- State → District cards: open incidents by type, overdue SLAs, average priority, top 5 roads.
+- Special zones (P1): karst / ex-mining, flood-prone.
+- Custom polygon zones (P1, admin draws on the map).
+
+### 4.3 Road Analysis
+
+- Segment header: name, route number, class, owner, maintainer, length, ADT.
+- Charts (12 months):
+  - Pothole formation frequency (per km per month) and recurrence interval
+  - Traffic: ADT, heavy-vehicle %, congestion trend (where TomTom data exists)
+  - Natural-disaster frequency: trees, sinkholes, weather/flood warnings
+  - Deaths and injuries, each with its source label
+- AI summary card (P1).
+
+### 4.4 Prioritized Roads
+
+- Ranked table: rank, road, district, class, owner, score, breakdown bar, recommended action, SLA status.
+- Mini-map linked to the table (hover highlights the road).
+- Weight sliders for what-if analysis (P1); export CSV/PDF (P1).
+
+### 4.5 Dashboard Home
+
+- 4 KPIs (shown as one compact strip): open incidents by type, overdue SLAs, active weather warnings, roads at High risk.
+- Top 5 priority roads in the current scope.
+- Recent activity feed.
+
+### 4.6 Account Pages
+
+| Route | Flow |
+| --- | --- |
+| `/sign-in` | Continue with Google, or email + password. Links to Forgot password and Register |
+| `/register` | Email + password → 6-digit code by email → Verify email. Always creates a `public` account. Contains the `<div id="clerk-captcha">` element Clerk's bot protection needs |
+| `/forgot-password` | Email → Send reset code (`reset_password_email_code`) → code + new password → signed in |
+| `/sso-callback` | `AuthenticateWithRedirectCallback`, finishing the Google redirect |
+
+- `ClerkProvider` sits inside the router's root route, with `signInUrl="/sign-in"`, `signUpUrl="/register"` and React Router navigation.
+- Route guards: signed-out visitors to staff pages go to `/sign-in?redirect=<path>`; signed-in users without the role see an access message naming who can grant it; signed-in users on account pages go to their landing page.
+- Landing: public → Live Map (public view) with Report a hazard and My reports; officer, viewer, admin → Dashboard. The client reads the role from `publicMetadata` for display only; the API enforces it.
+- Without a Clerk key (local development), account pages say sign-in isn't connected and the API's dev-only auth bypass applies.
+
+### 4.7 Visual Design
+
+"Road paint" direction (spec §9.3): asphalt `#2E3236`, road grey `#5A6168`, concrete `#EDEFEE`, kerb white `#FFFFFF`, marking yellow `#F5C400`, overdue red `#C62828`, as Tailwind `@theme` tokens in `src/index.css`. Shared components live in `components/ui/`: route plate, buttons, form field, nav rail, scope breadcrumb, KPI strip, ledger row, drawer, toast, empty state. Tokens, wireframes and design review notes: `Client/astral/DESIGN.md`.
+
+---
+
+## 5. Code Structure
+
+```text
+smart-analysis-road/
+├── frontend/
+│   └── src/
+│       ├── app/            # router, providers (Clerk, QueryClient, i18n)
+│       ├── pages/          # Dashboard, LiveMap, Zones, ZoneDetail, RoadAnalysis,
+│       │   │               # Priority, Assistant, Admin, Report, ReportStatus, MyReports
+│       │   └── auth/       # SignIn, Register, ForgotPassword, SsoCallback
+│       ├── components/
+│       │   ├── map/        # MapView, IncidentLayer, PredictionLayer, Legend, ModeToggle
+│       │   ├── charts/
+│       │   ├── incident/   # Drawer, StatusStepper, SlaTimer
+│       │   ├── priority/   # PriorityTable, BreakdownBar, WeightSliders
+│       │   └── ui/
+│       ├── lib/            # api.ts (adds Clerk token), hazards.ts, format.ts
+│       └── i18n/           # en.json, ms.json
+├── backend/
+│   └── app/
+│       ├── main.py
+│       ├── core/           # config, auth (Clerk keys), db, rate limits, errors
+│       ├── api/v1/         # meta, dashboard, map, reports, incidents, segments,
+│       │                   # zones, priority, predictions, ai, admin, internal, webhooks
+│       ├── models/         # SQLAlchemy + GeoAlchemy2
+│       ├── schemas/        # Pydantic
+│       ├── services/       # jurisdiction, dedupe, sla, priority, gemini, geocode, storage
+│       ├── ingest/         # warnings, forecast, flood, weather, traffic, news, rtvm
+│       └── ml/             # features, baseline, train, predict, artifacts/*.joblib
+├── scripts/                # load_osm.py, segment_roads.py, load_boundaries.py,
+│                           # seed_agencies.py, digitise_karst.md, seed_synthetic.py
+└── .github/workflows/      # ci.yml, cron-jobs.yml
+```
+
+---
+
+## 6. Data Model (PostGIS, SRID 4326)
+
+```sql
+create extension if not exists postgis;
+
+create table states (
+  code text primary key,              -- 'A','B',...,'KUL','PJY'
+  name text not null,
+  federal_zone text not null,         -- NORTH | CENTRAL_EAST | SOUTH | FT
+  geom geometry(MultiPolygon,4326)
+);
+
+create table agencies (
+  id uuid primary key default gen_random_uuid(),
+  type text not null,  -- JKR_HQ | JKR_STATE | JKR_DISTRICT | PBT | FED_MAINT_CONCESSIONAIRE
+                       -- | EXPRESSWAY_CONCESSIONAIRE | LLM | JMG
+  name text not null,
+  state_code text references states(code),
+  parent_id uuid references agencies(id),
+  contact jsonb,
+  contract_valid_to date,
+  last_verified date
+);
+
+create table districts (
+  id uuid primary key default gen_random_uuid(),
+  state_code text references states(code),
+  name text not null,
+  jkr_district_agency_id uuid references agencies(id),
+  geom geometry(MultiPolygon,4326)
+);
+
+create table road_segments (
+  id bigserial primary key,
+  osm_way_ids bigint[],
+  name text,
+  ref text,
+  road_class text not null,           -- FEDERAL | STATE | MUNICIPAL | EXPRESSWAY | UNKNOWN
+  federal_category text,              -- MAIN | INSTITUTIONAL | FELDA_FELCRA | INDUSTRIAL
+  osm_highway text, surface text, lanes int,
+  state_code text references states(code),
+  district_id uuid references districts(id),
+  owner_agency_id uuid references agencies(id),
+  maintainer_agency_id uuid references agencies(id),
+  jurisdiction_source text,           -- REF_TAG | RULE | OVERRIDE
+  length_m numeric,
+  adt int, heavy_pct numeric, adt_source text,  -- RTVM | CLASS_DEFAULT
+  karst boolean default false,
+  ex_mining boolean default false,
+  tree_cover numeric,                 -- 0..1 within 30 m buffer
+  criticality numeric,                -- 0..1
+  geom geometry(LineString,4326) not null
+);
+create index on road_segments using gist (geom);
+
+create table incidents (
+  id uuid primary key default gen_random_uuid(),
+  ref_no text unique,                 -- SAR-2026-000123
+  hazard_type text not null,          -- POTHOLE | FALLEN_TREE | SINKHOLE
+  severity smallint check (severity between 1 and 5),
+  status text not null default 'REPORTED',
+  source text not null,               -- PUBLIC | OFFICER | NEWS | SOCIAL | SYNTHETIC
+  source_url text,
+  confidence numeric,
+  ai_result jsonb,
+  description text,
+  photo_path text,
+  confirmations int default 1,
+  duplicate_of uuid references incidents(id),
+  segment_id bigint references road_segments(id),
+  reported_by text,                   -- Clerk user id (never public)
+  reported_at timestamptz default now(),
+  verified_at timestamptz, mitigated_at timestamptz, resolved_at timestamptz,
+  sla_due_at timestamptz,
+  is_synthetic boolean default false,
+  geom geometry(Point,4326) not null
+);
+create index on incidents using gist (geom);
+create index on incidents (status, hazard_type);
+
+create table incident_events (
+  id bigserial primary key,
+  incident_id uuid references incidents(id),
+  actor text, action text, from_status text, to_status text, note text,
+  created_at timestamptz default now()
+);
+
+create table accidents (
+  id uuid primary key default gen_random_uuid(),
+  segment_id bigint references road_segments(id),
+  occurred_on date, deaths int default 0, injuries int default 0,
+  source text, source_url text, is_synthetic boolean default false,
+  geom geometry(Point,4326)
+);
+
+create table weather_daily (          -- 0.1° grid cells
+  cell_id text, date date,
+  rain_mm numeric, rain_max_hr numeric, gust_max_kmh numeric,
+  is_forecast boolean,
+  primary key (cell_id, date)
+);
+
+create table weather_warnings (
+  id uuid primary key default gen_random_uuid(),
+  source_id text unique, kind text, severity text, area_text text,
+  valid_from timestamptz, valid_to timestamptz, raw jsonb,
+  geom geometry(MultiPolygon,4326)
+);
+
+create table traffic_snapshots (
+  segment_id bigint references road_segments(id), ts timestamptz,
+  current_speed numeric, freeflow_speed numeric, confidence numeric,
+  primary key (segment_id, ts)
+);
+
+create table news_items (
+  id uuid primary key default gen_random_uuid(),
+  url text unique, title text, source text, published_at timestamptz,
+  extracted jsonb, status text,       -- NEW | IRRELEVANT | LINKED | NEEDS_REVIEW
+  incident_id uuid references incidents(id),
+  accident_id uuid references accidents(id)
+);
+
+create table predictions (
+  segment_id bigint references road_segments(id),
+  hazard_type text, horizon_days smallint,   -- 7 | 30
+  probability numeric, risk_level text,      -- LOW | MEDIUM | HIGH | VERY_HIGH
+  top_factors jsonb, model_version text, generated_at timestamptz,
+  primary key (segment_id, hazard_type, horizon_days)
+);
+
+create table priority_profiles (
+  id uuid primary key default gen_random_uuid(),
+  name text, weights jsonb, is_default boolean default false, created_by text
+);
+
+create table priority_scores (
+  segment_id bigint references road_segments(id),
+  profile_id uuid references priority_profiles(id),
+  score numeric, components jsonb, rank_in_district int,
+  recommended_action text, computed_at timestamptz,
+  primary key (segment_id, profile_id)
+);
+
+create table zones (
+  id uuid primary key default gen_random_uuid(),
+  type text,                          -- STATE | DISTRICT | KARST | FLOOD | CUSTOM
+  name text, state_code text, district_id uuid,
+  geom geometry(MultiPolygon,4326), created_by text
+);
+
+create table app_users (
+  clerk_id text primary key, role text,  -- public | officer | viewer | admin
+  state_code text, district_id uuid, agency_id uuid,
+  credibility numeric default 0.5
+);
+
+create table jurisdiction_overrides (
+  segment_id bigint primary key references road_segments(id),
+  owner_agency_id uuid, maintainer_agency_id uuid,
+  reason text, created_by text, created_at timestamptz default now(),
+  action text not null default 'CORRECTED',  -- CONFIRMED | CORRECTED (migration 0010)
+  evidence text                              -- the authoritative source checked
+);
+
+create table real_events (            -- migration 0011: real hazards from past news, for the real-world check only
+  id bigserial primary key,
+  news_url text not null unique references news_items(url),
+  hazard_type text not null, event_date date not null,
+  segment_id bigint not null references road_segments(id),
+  confidence numeric, geom geometry(Point,4326), created_at timestamptz default now()
+);
+
+create table job_runs (
+  id bigserial primary key, job text,
+  started_at timestamptz, finished_at timestamptz,
+  status text, items int, quota_used int, error text
+);
+```
+
+---
+
+## 7. Road Segmentation and Jurisdiction Engine
+
+1. **Extract roads.** Download the Geofabrik Malaysia extract and keep `highway=*` ways inside Peninsular Malaysia (pyrosm).
+2. **Segment.** Merge ways that share a `ref` and name, then split them into segments of at most 1 km.
+3. **Classify each segment by its `ref` tag.** A `ref` can hold several values separated by `;` — take the most authoritative.
+   - `^E\d+` → EXPRESSWAY. Owner: LLM; maintainer: concessionaire from the `operator` tag.
+   - `^(FT)?\d+[A-Z]?$` → FEDERAL. Category from the number range:
+     - 1–249 MAIN
+     - 250–479 INSTITUTIONAL
+     - 1000–2999 FELDA_FELCRA
+     - 3000–3999 INDUSTRIAL
+   - `^[ABCDJKMNPRT]\d+` → STATE. The letter gives the state.
+   - No `ref`:
+     - `motorway` → EXPRESSWAY
+     - `residential`, `service`, `unclassified`, `tertiary` → MUNICIPAL
+     - Otherwise → UNKNOWN (flagged for review)
+4. **Spatial join** against state and district polygons:
+   - JKR Daerah = district office; JKR Negeri = state office.
+   - Federal segments get the zone concessionaire from `states.federal_zone`.
+   - Municipal segments get the PBT whose polygon contains them, falling back to the district.
+5. **Apply overrides.** `jurisdiction_overrides` always wins (officer corrections).
+   - **Provisional until checked.** Steps 3–4 give a best guess from OpenStreetMap, not an official record. Every referral is `PROVISIONAL` until an officer checks it against an authoritative source: the JKR road register, a state road list, a council boundary map or a site visit.
+   - The officer then either **confirms** the owner (`action = CONFIRMED`) or **corrects** it (`action = CORRECTED`), and names the source checked (`evidence`). This is migration 0010.
+   - Any row in `jurisdiction_overrides` means "checked". `jurisdiction_source` still records how the first answer was reached (`REF_TAG` or `RULE`).
+   - The API returns `referral_status` with every segment, ranking row, incident and CSV export. The UI shows a dashed **Provisional** tag next to unchecked referrals.
+   - The Admin page shows how many roads are checked, the share that had the right owner (spec §10 target: ≥ 95%), and the highest-priority roads still provisional.
+   - `scripts/sample_jurisdiction_check.py` draws the 50-road sample for that manual check, spread across road classes.
+6. **Enrich.**
+   - `karst` / `ex_mining`: intersect with digitised polygons.
+   - `tree_cover`: OSM `natural=tree|tree_row|wood` within a 30 m buffer.
+   - `criticality`: hospitals, schools and fire stations within 1 km, plus road class.
+   - `adt`: nearest RTVM census station on the same route, otherwise a class default.
+
+---
+
+## 8. Ingestion Pipelines
+
+| Job            | Source                                                                          | Schedule (MYT)                                            | Free budget                               |
+| -------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------- |
+| `warnings`     | data.gov.my `/weather/warning`                                                  | Every 3 h                                                 | Small                                     |
+| `forecast`     | data.gov.my `/weather/forecast`                                                 | Daily 06:00                                               | Small                                     |
+| `flood` (P1)   | data.gov.my `/flood-warning`                                                    | Hourly                                                    | Small                                     |
+| `weather`      | Open-Meteo forecast + archive per 0.1° cell, multiple coordinates per request   | Daily 05:00                                               | Well under 10k/day                        |
+| `traffic` (P1) | TomTom Flow Segment Data, top 50 priority segments                              | Hourly                                                    | About 1,200 of 2,500/day                  |
+| `news`         | Google News RSS (BM + EN keywords), Bernama / Malay Mail / The Star RSS, Reddit | Hourly                                                    | About 100–300 Gemini Flash-Lite calls/day |
+| `predict`      | Internal                                                                        | Nightly 02:00                                             | —                                         |
+| `priority`     | Internal                                                                        | After `predict`, and on incident change (debounced 1 min) | —                                         |
+| OSM refresh    | Geofabrik                                                                       | Monthly (manual)                                          | —                                         |
+
+Every run writes a row to `job_runs`. The Admin page shows the last run, errors and quota used.
+
+### 8.1 News and Social Pipeline
+
+1. Fetch the feeds and drop URLs already seen (URL hash).
+2. **Keyword pre-filter** (BM + EN), so only likely matches reach Gemini: `jalan berlubang`, `lubang jalan`, `pokok tumbang`, `lubang benam`, `tanah mendap`, `pothole`, `fallen tree`, `sinkhole`, `kemalangan maut`.
+3. **Gemini 3.5 Flash-Lite** extracts JSON with a fixed schema: `hazard_type`, `location_text`, `road_name`, `route_ref`, `town`, `state`, `event_date`, `deaths`, `injuries`, `confidence`.
+4. **Geocode** with Nominatim (country `my`, 1 request/second), then snap to the nearest segment within 200 m.
+5. Create an incident (`source=NEWS`, status `REPORTED`) or an accident record. An officer verifies it.
+6. Store only the title, URL and extracted fields, never full article text.
+7. Reddit uses the official API within its free terms. X is excluded (paid API); Facebook and TikTok scraping are excluded (terms of service).
+
+**Backfill for the real-world check** (`scripts/backfill_news.py`):
+- It runs the same steps 1–4 over past 30-day windows. It uses the Google News `after:`/`before:` filters and covers 12 months, ending 7 days ago so it never overlaps the hourly job.
+- Hazards it finds go to `real_events` (migration 0011), **not** to `incidents`. They never appear on the map, in the ranking or in training.
+- Every item it reads is stored in `news_items` as `HISTORICAL`, so the next run skips it.
+- `--max-calls` (default 200) keeps each run inside the Gemini free tier. Run it daily until it reports nothing left.
+- `scripts/backfill_weather.py --cells-from-events` then fetches a year of weather for the cells of those hazards.
+
+---
+
+## 9. Public Report Flow
+
+```mermaid
+sequenceDiagram
+  actor U as Public reporter
+  participant FE as Report page
+  participant BE as FastAPI
+  participant G as Gemini 3.6 Flash
+  participant DB as Supabase
+  U->>FE: Take photo (GPS auto-filled)
+  FE->>FE: Compress to WebP ≤1280px, read GPS
+  FE->>BE: POST /reports/analyze (photo)
+  BE->>BE: Strip EXIF, upload to private bucket
+  BE->>G: Classify (JSON schema output)
+  G-->>BE: type, severity, confidence, is_road_hazard
+  BE-->>FE: suggestion + analysis_id
+  U->>FE: Confirm or edit, drag pin if needed
+  FE->>BE: POST /reports
+  BE->>DB: Validate location, snap to segment, resolve agency
+  BE->>DB: Dedupe (merge if a match exists) or insert incident + event + SLA
+  BE-->>FE: ref_no, status, owner agency
+```
+
+---
+
+## 10. Prediction Engine
+
+**Unit of prediction:** road segment × hazard × horizon (7 or 30 days).
+**Label:** 1 if at least one verified incident of that hazard occurs on or within 50 m of the segment within the horizon.
+
+| Hazard      | Features                                                                                                                                                                                                                                      |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pothole     | Rain 7d / 30d, max hourly intensity, forecast rain next 7d, ADT, heavy-vehicle %, congestion index, potholes in last 90 / 365 days, surface, road class, lanes, flood warning nearby, monsoon flag (NE monsoon Nov–Mar for east-coast states) |
+| Sinkhole    | `karst`, `ex_mining`, past sinkholes within 500 m, dry-to-wet swing (rain last 30d vs previous 30d), heavy rain in last 72 h, burst-pipe or construction news nearby                                                                          |
+| Fallen tree | Forecast max wind gust, active thunderstorm warning, rain 24 h / 72 h (soil saturation), `tree_cover`, past fallen trees within 1 km, inter-monsoon flag (Apr–May, Oct–Nov), road class                                                       |
+
+**Models**
+
+- **Baseline:** a rule-based model using the same features with hand-set weights; only its overall level is fitted.
+- **Trained model:** `HistGradientBoostingClassifier` per hazard, then isotonic calibration (capped at 0.95).
+- **The model is used only if it beats the baseline on validation:** higher PR-AUC, and Brier score no more than 5% worse.
+
+**Evaluation split** (`app/ml/split.py`). Training rows are weekly snapshots of each pilot segment over the last 12 months, each with a 7- or 30-day outcome window.
+
+```
+| train (~60%) | 30-day gap | validation (~20%) | 30-day gap | test (~20%) |
+```
+
+- **Train:** fit the baseline level and the gradient-boosting model.
+- **Validation:** fit the calibration and choose model or baseline. The Brier score used for the choice is cross-fitted between the two halves of the period, so the calibration is never scored on its own data.
+- **Test:** untouched until the choice is made, then scored once and only reported.
+- **Gaps:** each is as long as the longest horizon (30 days), so no outcome window reaches the next period. Snapshots that fall in a gap are dropped.
+- Unit tests in `tests/test_ml_split.py` check the order, the gaps and that no outcome window crosses into the next period.
+
+**Metrics on the model card.** All are for the test period unless marked otherwise:
+- PR-AUC and Brier score, for the model and the baseline side by side.
+- A 95% bootstrap range for PR-AUC, resampling whole segments.
+- Top-10% capture: the share of hazards on the riskiest 10% of roads.
+- Per horizon (7 and 30 days): PR-AUC, Brier, base rate and top-10% capture.
+- Validation metrics and the dates of all three periods.
+- `python -m app.ml.models --dry-run` trains and prints all of this without writing anything.
+
+**Real-world check** (`real_check` in `models.py`):
+- It uses real hazards from past news (`real_events`, §8.1). None of them were used in training.
+- Each one is scored on the day before it happened, using past data only. It is then ranked against the same 2,000 random roads (with weather history) on that day.
+- The card reports how many of them fell on the riskiest 20% of roads (random would be 20%), with a Wilson 95% range and the baseline's share. It also reports the median percentile.
+- Below 30 events per hazard, it says "too few to judge".
+- News covers busy roads more, so this is a rough check, not proof of accuracy.
+
+**Explainability**
+
+- Top 3 factors per prediction from SHAP (TreeExplainer), with a feature-importance fallback.
+- Stored in `predictions.top_factors`.
+
+**Risk levels (calibrated probability)**
+
+| Level     | Probability |
+| --------- | ----------- |
+| LOW       | < 0.20      |
+| MEDIUM    | 0.20 – 0.40 |
+| HIGH      | 0.40 – 0.70 |
+| VERY_HIGH | ≥ 0.70      |
+
+**Honesty:** while training data is mostly synthetic, the model card and the Prediction view show a "trained on demo data" banner.
+
+---
+
+## 11. Priority Engine
+
+1. Load components per segment within the scope (formula in spec §6).
+2. Convert each component to a percentile rank within the scope; missing values use the district median and set `estimated=true`.
+3. Score = 100 × Σ wᵢcᵢ. Store the components (JSON) and the rank within the district.
+4. Apply the recommended-action rules (spec §6).
+5. `POST /priority/simulate` runs the same function in memory with custom weights and saves nothing.
+
+---
+
+## 12. AI Usage and Guardrails
+
+| Task                    | Model                   | Guardrails                                                                                                                             |
+| ----------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Photo classification    | `gemini-3.6-flash`      | JSON schema output; reject if `is_road_hazard=false` or confidence < 0.5 (user can still submit as "uncertain"); no personal data sent |
+| News extraction         | `gemini-3.5-flash-lite` | JSON schema; keyword pre-filter; results stay unverified until an officer checks them                                                  |
+| Explanations            | `gemini-3.5-flash-lite` | Prompt receives the numbers and must not add new ones; cached per segment × model version × day                                        |
+| Decision Assistant (P1) | `gemini-3.6-flash`      | Read-only function tools; answers must cite segment IDs; max 5 tool calls per question                                                 |
+
+**Assistant tools:** `find_segments(query)`, `get_priority_list(scope, road_class, limit)`, `get_segment_analysis(segment_id)`, `get_zone_summary(zone_id)`, `get_predictions(segment_id | zone_id)`, `get_active_warnings(state)`.
+
+**Quota protection**
+
+- In-process queue with exponential backoff on 429 errors.
+- Per-user limits: analyze 20/day, assistant 30/day.
+- Manual fallback whenever Gemini is unavailable.
+
+---
+
+## 13. Security
+
+- Clerk session token template adds `role`, `state_code`, `district_id`, `agency_id` claims. A token without `role` is treated as `public`.
+- Self-registration only ever produces `public` accounts. Staff roles are written to Clerk `publicMetadata` by `PATCH /admin/users/{clerk_id}` through Clerk's Backend API (`CLERK_SECRET_KEY`, backend only).
+- The API checks the token's `azp` claim against the allowed frontend origins.
+- FastAPI dependencies:
+  - `current_user` verifies the token against Clerk's public keys (JWKS).
+  - `require_role(...)` checks the role.
+  - `scope_filter()` limits officers and viewers to their own jurisdiction.
+- The frontend never talks to Supabase directly; all access goes through FastAPI with the service key.
+- Internal job endpoints require the `X-Cron-Secret` header. The Clerk webhook is verified with its Svix signature.
+- CORS allows only the frontend origin.
+- Photos sit in a private bucket and are served through 10-minute signed URLs.
+
+---
+
+## 14. Environment Variables
+
+```text
+# backend
+DATABASE_URL=postgresql+asyncpg://...pooler.supabase.com:6543/postgres
+SUPABASE_URL=...
+SUPABASE_SERVICE_KEY=...
+CLERK_JWKS_URL=https://<your-clerk-frontend-api>/.well-known/jwks.json
+CLERK_SECRET_KEY=...                 # admin role changes via Clerk Backend API
+CLERK_AUTHORIZED_PARTIES=https://<app>.netlify.app,http://localhost:5173
+CLERK_WEBHOOK_SECRET=...
+GEMINI_API_KEY=...
+GEMINI_MODEL_VISION=gemini-3.6-flash
+GEMINI_MODEL_LITE=gemini-3.5-flash-lite
+TOMTOM_API_KEY=...
+NOMINATIM_USER_AGENT=smart-analysis-road/1.0 (contact email)
+CRON_SECRET=...
+FRONTEND_ORIGIN=https://<app>.netlify.app
+
+# frontend
+VITE_API_BASE=https://<api>.onrender.com/api/v1
+VITE_CLERK_PUBLISHABLE_KEY=...
+VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+```
+
+---
+
+## 15. Free-Tier Budget
+
+| Service                                | Free allowance                                                 | Expected use                                  | Watch-out                                               |
+| -------------------------------------- | -------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------- |
+| Supabase                               | 500 MB database, 1 GB storage, 5 GB egress, 2 projects         | ~150–300 MB database; ~6,000 photos at 150 KB | Pauses after 1 week idle → daily cron                   |
+| Clerk                                  | 50,000 monthly retained users                                  | < 1,000                                       | —                                                       |
+| Gemini (AI Studio)                     | Rate-limited free tier (limits shown per project in AI Studio) | ~300–500 calls/day                            | Free-tier data may be used by Google → no personal data |
+| TomTom                                 | 2,500 non-tile + 50,000 tile requests/day                      | ~1,200 non-tile/day                           | Poll top segments only                                  |
+| Open-Meteo                             | Free for non-commercial use, about 10k calls/day               | < 500/day                                     | Confirm licence before production                       |
+| data.gov.my                            | Open API                                                       | < 100/day                                     | —                                                       |
+| Nominatim                              | 1 request/second                                               | < 300/day                                     | Set a User-Agent; cache results                         |
+| OSM tiles                              | Light use under the tile usage policy                          | Demo traffic                                  | Switch to TomTom tiles if heavy                         |
+| Netlify/Vercel, Render, GitHub Actions | Free tiers                                                     | Hobby scale                                   | Render sleeps when idle; first request is slow          |
+
+---
+
+## 16. Synthetic Demo Data Generator
+
+`scripts/seed_synthetic.py` generates 12 months of incidents and accidents along real segments in the pilot areas:
+
+- Potholes are weighted by rainfall, heavy traffic and past recurrence.
+- Sinkholes are concentrated in karst and ex-mining polygons, especially after dry-to-wet swings.
+- Fallen trees are weighted by tree cover and afternoon thunderstorms in the inter-monsoon months.
+- Every row has `is_synthetic=true`; the UI shows a DEMO DATA badge and a hide toggle.

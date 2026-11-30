@@ -11,6 +11,7 @@ import { useApi, useAuthState } from '../app/auth'
 import { useScope } from '../app/scope'
 import { BreakdownBar, COMPONENT_COLORS } from '../components/priority/BreakdownBar'
 import { Button } from '../components/ui/Button'
+import { ReferralStatus } from '../components/ui/ReferralStatus'
 import { RoutePlate } from '../components/ui/RoutePlate'
 import { ErrorBox, Loading } from '../components/ui/Status'
 import { useToast } from '../components/ui/Toast'
@@ -198,7 +199,7 @@ export default function Priority() {
                       <span className="col-start-2 col-end-4 md:col-auto"><BreakdownBar item={item} /></span>
                       <span className="col-start-2 col-end-4 text-sm md:col-auto">
                         {item.recommended_action && <span className="block">{item.recommended_action}</span>}
-                        {item.refer_to.length > 0 && <span className="block text-road">{t('priority.referTo', { agencies: listFormat(item.refer_to) })}</span>}
+                        {item.refer_to.length > 0 && <span className="block text-road">{t('priority.referTo', { agencies: listFormat(item.refer_to) })} <ReferralStatus status={item.referral_status} /></span>}
                       </span>
                     </button>
                   </li>

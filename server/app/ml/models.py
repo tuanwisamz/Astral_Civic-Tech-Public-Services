@@ -1,10 +1,12 @@
 """Prediction engine (T6.2–T6.4, architechture.md §10).
 
     .venv\\Scripts\\python -m app.ml.models          (from server/; GitHub Actions runs it nightly)
+    .venv\\Scripts\\python -m app.ml.models --dry-run  (train and evaluate only; writes nothing)
 
-For each hazard: build features, score the rule-based baseline, train a calibrated
-HistGradientBoostingClassifier with a time-based split, keep whichever has the better PR-AUC on
-the held-out months, then predict every segment for 7 and 30 days with top-3 factors. The
+For each hazard: build features, score the rule-based baseline, fit a
+HistGradientBoostingClassifier on a train period, calibrate it and choose model or baseline on a
+validation period, then score the choice once on an untouched test period (split.py: 30-day gaps
+between the three), then predict every segment for 7 and 30 days with top-3 factors. The
 model card (model_versions) records the metrics and how much of the data is synthetic.
 """
 
@@ -21,13 +23,22 @@ from sklearn.metrics import average_precision_score, brier_score_loss
 
 from app.ml import features as F
 from app.ml.common import connect, frame
+from app.ml.split import DROPPED, TEST, TRAIN, VALID, choose_model, make_split, top_capture, wilson
 from app.services.domain import risk_level
 
 SEED = 7
 HORIZONS = (7, 30)
 NEG_KEEP = 0.10  # keep 10% of negatives, weighted ×10, so training stays a few hundred thousand rows
 HISTORY_DAYS = 365
-TEST_SHARE = 0.25
+GAP_DAYS = max(HORIZONS)  # no 7/30-day outcome window crosses from one period into the next
+VALID_SHARE = 0.2
+TEST_SHARE = 0.2
+BOOTSTRAP_ROUNDS = 200
+REAL_POOL = 2000  # roads each real event is compared with, on the same day
+REAL_MIN_EVENTS = 30  # fewer than this and the real-world check says "too few to judge"
+REAL_TOP = 0.2  # share of riskiest roads a real event should land in (random: 20%)
+REAL_HORIZON = 7
+HAVE_WEATHER_DAYS = 300  # a cell needs this much observed weather for its roads to be compared
 MAX_PROBABILITY = 0.95  # calibrated probabilities stop short of certainty (see train_hazard)
 
 
@@ -137,27 +148,70 @@ class Calibrated:
         return self.model
 
 
-def evaluate(y, p, w) -> dict:
+def evaluate(y, p, w) -> dict | None:
+    """PR-AUC and Brier, weighted for the downsampled negatives. None when there is no hazard to find."""
+    if (np.asarray(y) * np.asarray(w)).sum() == 0:
+        return None
     return {
         "pr_auc": round(float(average_precision_score(y, p, sample_weight=w)), 4),
         "brier": round(float(brier_score_loss(y, p, sample_weight=w)), 5),
     }
 
 
+def pr_auc_interval(y, p, w, seg, rng: np.random.Generator, rounds: int = BOOTSTRAP_ROUNDS) -> list[float] | None:
+    """95% bootstrap interval for PR-AUC, resampling whole segments (rows of one road are correlated)."""
+    _, inv = np.unique(seg, return_inverse=True)
+    n = inv.max() + 1 if len(inv) else 0
+    scores = []
+    for _ in range(rounds if n else 0):
+        mult = np.bincount(rng.integers(0, n, n), minlength=n)[inv]
+        keep = mult > 0
+        if y[keep].sum() == 0:
+            continue
+        scores.append(average_precision_score(y[keep], p[keep], sample_weight=(w * mult)[keep]))
+    if len(scores) < rounds // 2:
+        return None
+    return [round(float(np.percentile(scores, 2.5)), 4), round(float(np.percentile(scores, 97.5)), 4)]
+
+
+def _cross_fitted(raw, y, w, t) -> np.ndarray:
+    """Calibrated validation scores where each half of the validation period is calibrated on the
+    other half, so the Brier score used to choose the model isn't scored on its own fit."""
+    first = t <= np.median(t)
+    out = np.empty(len(raw))
+    for fit, score in ((first, ~first), (~first, first)):
+        if not score.any():
+            continue
+        if not fit.any() or y[fit].sum() == 0:
+            out[score] = raw[score]
+            continue
+        iso = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=MAX_PROBABILITY)
+        iso.fit(raw[fit], y[fit], sample_weight=w[fit])
+        out[score] = iso.predict(raw[score])
+    return out
+
+
+def _day(ctx: F.Context, t: int) -> str:
+    return ctx.days[t].date().isoformat()
+
+
 def train_hazard(ctx: F.Context, hazard: str, rng: np.random.Generator, synthetic_share: float) -> dict:
     X, rows = training_rows(ctx, hazard, rng)
-    split_t = ctx.days[int(len(ctx.days) * (1 - TEST_SHARE))]
-    is_test = ctx.days[rows.t.to_numpy()] >= split_t
-    tr, te = ~is_test, is_test
+    t_all = rows.t.to_numpy()
+    sp = make_split(int(t_all.min()), int(t_all.max()), GAP_DAYS, VALID_SHARE, TEST_SHARE)
+    part = sp.assign(t_all)
+    tr, va, te = part == TRAIN, part == VALID, part == TEST
     y, w = rows.y.to_numpy(), rows.w.to_numpy()
-    positives = int(y[tr].sum())
-    log(f"{hazard}: {len(X):,} rows, {positives} positive train rows, {int(y[te].sum())} positive test rows")
+    log(
+        f"{hazard}: {len(X):,} rows; positives train {int(y[tr].sum())}, validation {int(y[va].sum())}, "
+        f"test {int(y[te].sum())}; {GAP_DAYS}-day gaps, {int((part == DROPPED).sum()):,} rows dropped in gaps"
+    )
 
     base = Baseline(hazard).fit(X[tr], y[tr], w[tr], X.horizon[tr])
-    base_metrics = evaluate(y[te], base.predict(X[te], X.horizon[te]), w[te])
+    base_valid = evaluate(y[va], base.predict(X[va], X.horizon[va]), w[va])
 
-    model, model_metrics = None, None
-    if positives >= 20 and y[te].sum() >= 5:
+    model, model_valid = None, None
+    if y[tr].sum() >= 20 and y[va].sum() >= 5 and y[te].sum() >= 5:
         cols = list(X.columns)
         hgb = HistGradientBoostingClassifier(
             max_iter=250,
@@ -167,24 +221,34 @@ def train_hazard(ctx: F.Context, hazard: str, rng: np.random.Generator, syntheti
             random_state=SEED,
             monotonic_cst=[1 if c == "horizon" else 0 for c in cols],
         )
-        # Fit on the earlier training months, calibrate on the last two (time order kept throughout).
-        calib_from = ctx.days[int(len(ctx.days) * (1 - TEST_SHARE)) - 60]
-        is_calib = tr & (ctx.days[rows.t.to_numpy()] >= calib_from)
-        fit = tr & ~is_calib
-        hgb.fit(X[fit], y[fit])
+        hgb.fit(X[tr], y[tr])
+        raw_valid = hgb.predict_proba(X[va])[:, 1]
+        model_valid = evaluate(y[va], _cross_fitted(raw_valid, y[va], w[va], t_all[va]), w[va])
         # Capped below 1: the top buckets are fitted on a handful of examples, and when they all
         # happened to be positive, isotonic returns a certainty no model has ("100% risk").
         iso = IsotonicRegression(out_of_bounds="clip", y_min=0, y_max=MAX_PROBABILITY)
-        iso.fit(hgb.predict_proba(X[is_calib])[:, 1], y[is_calib], sample_weight=w[is_calib])
+        iso.fit(raw_valid, y[va], sample_weight=w[va])
         model = Calibrated(hgb, iso)
-        model_metrics = evaluate(y[te], model.predict_proba(X[te])[:, 1], w[te])
-    # The model must rank better (PR-AUC) without being clearly worse calibrated (Brier).
-    use_model = (
-        model is not None
-        and model_metrics["pr_auc"] > base_metrics["pr_auc"]
-        and model_metrics["brier"] <= base_metrics["brier"] * 1.05
+    use_model = base_valid is not None and choose_model(model_valid, base_valid)
+
+    # Test: scored once, after the choice above, and only reported.
+    p_base = base.predict(X[te], X.horizon[te])
+    p_model = model.predict_proba(X[te])[:, 1] if model is not None else None
+    base_test = evaluate(y[te], p_base, w[te])
+    model_test = evaluate(y[te], p_model, w[te]) if p_model is not None else None
+    p_chosen = p_model if use_model else p_base
+    by_horizon = {}
+    for h in HORIZONS:
+        m = (X.horizon[te] == h).to_numpy()
+        by_horizon[str(h)] = {
+            **(evaluate(y[te][m], p_chosen[m], w[te][m]) or {}),
+            "base_rate": round(float(np.average(y[te][m], weights=w[te][m])), 5) if m.any() else None,
+            "top10_capture": top_capture(y[te][m], p_chosen[m], w[te][m]),
+        }
+    log(
+        f"{hazard}: validation baseline {base_valid}, model {model_valid} -> chosen on validation: "
+        f"{'model' if use_model else 'baseline'}; test baseline {base_test}, model {model_test}"
     )
-    log(f"{hazard}: baseline {base_metrics}, model {model_metrics} -> using {'model' if use_model else 'baseline'}")
     stamp = date.today().strftime("%Y.%m.%d")
     return {
         "hazard": hazard,
@@ -193,22 +257,131 @@ def train_hazard(ctx: F.Context, hazard: str, rng: np.random.Generator, syntheti
         "baseline": base,
         "version": f"{hazard.lower()}-{'hgb' if use_model else 'baseline'}-{stamp}",
         "algorithm": (
-            "HistGradientBoostingClassifier + isotonic calibration on held-out months"
+            "HistGradientBoostingClassifier, isotonic calibration and model choice on a validation period"
             if use_model
             else "Rule-based baseline (hand-set weights, fitted level)"
         ),
         "training_rows": int(tr.sum()),
         "synthetic_share": synthetic_share,
         "metrics": {
-            **(model_metrics or {}),
-            "baseline_pr_auc": base_metrics["pr_auc"],
-            "baseline_brier": base_metrics["brier"],
+            # Top level: the untouched test period, model and baseline side by side.
+            **(model_test or {}),
+            "baseline_pr_auc": (base_test or {}).get("pr_auc"),
+            "baseline_brier": (base_test or {}).get("brier"),
             "test_rows": int(te.sum()),
-            "test_from": split_t.date().isoformat(),
+            "test_from": _day(ctx, sp.test_start),
             "chosen": "model" if use_model else "baseline",
+            "selected_on": "validation",
+            "split": {
+                "train_from": _day(ctx, sp.train_start),
+                "train_to": _day(ctx, sp.train_end),
+                "valid_from": _day(ctx, sp.valid_start),
+                "valid_to": _day(ctx, sp.valid_end),
+                "test_from": _day(ctx, sp.test_start),
+                "test_to": _day(ctx, sp.test_end),
+                "gap_days": sp.gap,
+            },
+            "valid": {"model": model_valid, "baseline": base_valid},
+            "test_by_horizon": by_horizon,
+            "test_pr_auc_ci": pr_auc_interval(y[te], p_chosen, w[te], rows.seg.to_numpy()[te], rng),
+            "top10_capture": top_capture(y[te], p_chosen, w[te]),
         },
         "features": F.FEATURES[hazard],
     }
+
+
+# --- real-world check (judge feedback) ------------------------------------------------------------
+
+
+def _score(tr: dict, X: pd.DataFrame) -> np.ndarray:
+    return tr["model"].predict_proba(X)[:, 1] if tr["use_model"] else tr["baseline"].predict(X, X.horizon)
+
+
+def real_check(
+    conn, trained: dict[str, dict], rng: np.random.Generator, events: pd.DataFrame | None = None
+) -> dict[str, dict]:
+    """Real hazards from past news (real_events, scripts/backfill_news.py), never used in training.
+    Each one is scored on the day before it happened, with past data only, and ranked against the
+    same random set of roads on that day. A useful model puts real hazards on its riskiest roads
+    more often than chance: the share in the top 20% should beat 20%.
+    `events` (hazard_type, event_date, segment_id) replaces real_events, for testing the mechanics."""
+    empty = {
+        "n": 0,
+        "enough": False,
+        "median_percentile": None,
+        "top20_share": None,
+        "top20_ci": None,
+        "baseline_top20_share": None,
+    }
+    if events is None and frame(conn, "select to_regclass('public.real_events') is null as missing").missing.iloc[0]:
+        log("real_events table missing: run migrate.py; skipping the real-world check")
+        return {h: dict(empty) for h in trained}
+    ev = (
+        events
+        if events is not None
+        else frame(
+            conn,
+            """
+        select hazard_type, event_date, segment_id from real_events
+        where event_date between current_date - 365 and current_date - 1""",
+        )
+    )
+    if ev.empty:
+        return {h: dict(empty) for h in trained}
+    have = frame(
+        conn,
+        "select cell_id from weather_daily where not is_forecast group by cell_id having count(*) >= %(n)s",
+        {"n": HAVE_WEATHER_DAYS},
+    ).cell_id
+    segs = F.segments(conn, pilots_only=False)
+    segs = segs[segs.cell_id.isin(set(have))]
+    total = ev.groupby("hazard_type").size()
+    ev = ev[ev.segment_id.isin(set(segs.id))].reset_index(drop=True)
+    if ev.empty:
+        return {h: {**empty, "excluded_no_weather": int(total.get(h, 0))} for h in trained}
+    pool_ids = rng.choice(segs.id.to_numpy(), size=min(REAL_POOL, len(segs)), replace=False)
+    use = segs[segs.id.isin(set(pool_ids) | set(ev.segment_id))].reset_index(drop=True)
+    day_before = pd.to_datetime(ev.event_date) - pd.Timedelta(days=1)
+    ctx = F.load(conn, use, day_before.min().date(), day_before.max().date())
+    t_all = (day_before - ctx.days[0]).dt.days.to_numpy()
+    pos = pd.Series(np.arange(len(use)), index=use.id)
+    pool_rows = pos[pool_ids].to_numpy()
+    out = {}
+    for hazard, tr in trained.items():
+        mask = (ev.hazard_type == hazard).to_numpy()
+        n = int(mask.sum())
+        excluded = int(total.get(hazard, 0)) - n
+        if n == 0:
+            out[hazard] = {**empty, "excluded_no_weather": excluded}
+            continue
+        ts = t_all[mask]
+        ut = np.unique(ts)
+        seg_rows = np.concatenate([np.repeat(pool_rows, len(ut)), pos[ev.segment_id[mask]].to_numpy()])
+        t_rows = np.concatenate([np.tile(ut, len(pool_rows)), ts])
+        X = F.build(ctx, seg_rows, t_rows)[F.FEATURES[hazard]]
+        X["horizon"] = REAL_HORIZON
+        col = np.searchsorted(ut, ts)
+        shares = {}
+        for name, p in (("chosen", _score(tr, X)), ("baseline", tr["baseline"].predict(X, X.horizon))):
+            k = len(pool_rows) * len(ut)
+            pool_p = p[:k].reshape(len(pool_rows), len(ut))[:, col]
+            ev_p = p[k:]
+            pct = (pool_p < ev_p).mean(axis=0) + 0.5 * (pool_p == ev_p).mean(axis=0)
+            shares[name] = (pct, int((pct >= 1 - REAL_TOP).sum()))
+        pct, hits = shares["chosen"]
+        out[hazard] = {
+            "n": n,
+            "enough": n >= REAL_MIN_EVENTS,
+            "horizon_days": REAL_HORIZON,
+            "pool": len(pool_rows),
+            "excluded_no_weather": excluded,
+            "median_percentile": round(float(np.median(pct)), 4),
+            "top20_share": round(hits / n, 4),
+            "top20_ci": wilson(hits, n),
+            "baseline_top20_share": round(shares["baseline"][1] / n, 4),
+        }
+        log(f"{hazard}: real-world check on {n} news hazards: {out[hazard]}")
+    return out
 
 
 # --- prediction (T6.4) ---------------------------------------------------------------------------
@@ -337,11 +510,21 @@ def limitations(tr: dict) -> str:
     if tr["hazard"] == "SINKHOLE":
         parts.append("Karst and ex-mining areas are approximate hand-drawn polygons, not JMG survey data.")
     if not tr["use_model"]:
-        parts.append("The trained model did not beat this baseline on the held-out months, so the baseline is used.")
+        parts.append("The trained model did not beat this baseline on the validation period, so the baseline is used.")
+    rc = tr["metrics"].get("real_check") or {}
+    if rc.get("enough"):
+        parts.append(
+            f"On {rc['n']} real hazards from past news, {rc['top20_share']:.0%} were on the riskiest 20% of roads "
+            "(random would be 20%); news covers busy roads more, so this is a rough check."
+        )
+    elif rc.get("n"):
+        parts.append(f"Only {rc['n']} real hazards from the news so far: too few to check real-world accuracy.")
+    else:
+        parts.append("Not yet checked against real hazard records.")
     return " ".join(parts)
 
 
-def main() -> None:
+def main(dry_run: bool = False) -> None:
     rng = np.random.default_rng(SEED)
     with connect() as conn:
         share = frame(
@@ -355,10 +538,18 @@ def main() -> None:
         ctx = F.load(conn, segs, end - timedelta(days=HISTORY_DAYS - 1), end)
         log(f"{len(segs):,} pilot segments, {len(ctx.days)} days; synthetic share {float(share):.0%}")
         trained = {h: train_hazard(ctx, h, rng, float(share)) for h in F.HAZARDS}
+        for hazard, check in real_check(conn, trained, rng).items():
+            trained[hazard]["metrics"]["real_check"] = check
+        if dry_run:  # evaluate only: nothing is written
+            for tr in trained.values():
+                log(f"{tr['hazard']} metrics: {json.dumps(tr['metrics'])}")
+            return
         preds = predict_all(conn, trained)
         write(conn, preds, trained)
         log(f"wrote {len(preds):,} predictions; risk levels: {preds.risk_level.value_counts().to_dict()}")
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    main(dry_run="--dry-run" in sys.argv)

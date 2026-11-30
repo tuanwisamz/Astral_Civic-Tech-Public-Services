@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 
-import { useApi } from '../app/auth'
+import { useApi, useAuthState } from '../app/auth'
+import { OwnershipCheck } from '../components/incident/OwnershipCheck'
 import { BreakdownBar } from '../components/priority/BreakdownBar'
 import { Button, buttonClass } from '../components/ui/Button'
 import { HazardLabel } from '../components/ui/HazardIcon'
@@ -109,6 +110,8 @@ function AiSummary({ segmentId }: { segmentId: number }) {
 
 function Analysis({ id }: { id: number }) {
   const { t } = useTranslation()
+  const role = useAuthState().role
+  const canEdit = role === 'officer' || role === 'admin' || role === 'dev'
   const api = useApi()
   const q = useQuery({ queryKey: ['analysis', id], queryFn: () => api<SegmentAnalysis>(`/segments/${id}/analysis`) })
   if (q.isPending) return <Loading />
@@ -134,6 +137,10 @@ function Analysis({ id }: { id: number }) {
           <div><dt className="text-road">{t('drawer.owner')}</dt><dd className="font-medium">{a.owner}</dd></div>
           <div><dt className="text-road">{t('drawer.maintainer')}</dt><dd className="font-medium">{a.maintainer}</dd></div>
         </dl>
+        <div className="max-w-prose">
+          <OwnershipCheck key={a.segment_id} segmentId={a.segment_id} status={a.referral_status} check={a.check}
+            basis={a.jurisdiction_source} canEdit={canEdit} />
+        </div>
         <div className="mt-4 flex flex-wrap gap-3">
           <Link to={`/map?segment=${a.segment_id}`} className={buttonClass('secondary')}>{t('analysis.showOnMap')}</Link>
         </div>

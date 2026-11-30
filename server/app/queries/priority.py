@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import db
 from app.queries.incidents import OPEN_SQL, OVERDUE_SQL
+from app.queries.segments import REFERRAL_STATUS
 from app.services.priority import (
     COMPONENTS,
     DEFAULT_WEIGHTS,
@@ -88,7 +89,8 @@ final as (
 )
 select f.*, s.name, s.ref, s.road_class, s.state_code, d.name as district,
        ST_AsGeoJSON(ST_SimplifyPreserveTopology(s.geom, 0.00005), 6)::json as geometry,
-       o.name as owner, m.name as maintainer
+       o.name as owner, m.name as maintainer,
+       {REFERRAL_STATUS} as referral_status
 from final f
 join road_segments s on s.id = f.id
 left join jurisdiction_overrides jo on jo.segment_id = s.id
@@ -135,6 +137,7 @@ def _item(r: dict, weights: dict[str, float]) -> dict:
         "recommended_action": action,
         "geometry": r["geometry"],
         "refer_to": refer,
+        "referral_status": r["referral_status"],
     }
 
 

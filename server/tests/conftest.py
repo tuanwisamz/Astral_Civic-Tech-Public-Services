@@ -31,6 +31,7 @@ RESET_TABLES = (
     "job_runs",
     "model_versions",
     "traffic_snapshots",
+    "real_events",
     "news_items",
     "weather_daily",
 )

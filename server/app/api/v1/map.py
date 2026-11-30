@@ -8,6 +8,7 @@ from app.core import db
 from app.core.auth import STAFF, CurrentUser, optional_user, require_role
 from app.core.db import get_session
 from app.queries import incidents
+from app.queries.segments import REFERRAL_STATUS
 from app.services import scope
 
 router = APIRouter(prefix="/map", tags=["map"])
@@ -103,6 +104,7 @@ async def map_segments(
         f"""
         with q as (
             select s.id, s.name, s.ref, s.road_class, d.name as district, o.name as owner, m.name as maintainer,
+                   {REFERRAL_STATUS} as referral_status,
                    ST_SimplifyPreserveTopology(s.geom, :tol) as g
             from road_segments s
             left join jurisdiction_overrides jo on jo.segment_id = s.id
@@ -117,7 +119,8 @@ async def map_segments(
             'features', coalesce(json_agg(json_build_object(
                 'type', 'Feature', 'geometry', ST_AsGeoJSON(g, 6)::json,
                 'properties', json_build_object('segment_id', id, 'name', name, 'ref', ref, 'road_class', road_class,
-                                                'district', district, 'owner', owner, 'maintainer', maintainer)
+                                                'district', district, 'owner', owner, 'maintainer', maintainer,
+                                                'referral_status', referral_status)
             )) filter (where rn <= {MAX_SEGMENTS}), '[]'::json),
             'meta', json_build_object('count', least(count(*), {MAX_SEGMENTS}), 'truncated', count(*) > {MAX_SEGMENTS})
         )::text

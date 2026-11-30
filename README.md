@@ -52,8 +52,8 @@ Run from the repo root, in this order, the first time a database is set up. Inst
 
 ```powershell
 .venv\Scripts\python scripts\extract_osm.py          # Geofabrik extract → data/raw/*.parquet
-.venv\Scripts\python scriptsuild_network.py        # states, districts, agencies, road segments
-.venv\Scripts\python scriptsackfill_weather.py     # 12 months of rain and wind for the pilots
+.venv\Scripts\python scripts\build_network.py        # states, districts, agencies, road segments
+.venv\Scripts\python scripts\backfill_weather.py     # 12 months of rain and wind for the pilots
 cd server
 ..\.venv\Scripts\python -m app.ml.synthetic           # demo incidents, labelled DEMO DATA
 ..\.venv\Scripts\python -m app.ml.models              # train, predict, refresh priority
@@ -61,8 +61,21 @@ cd server
 
 After that the jobs keep it current. GitHub Actions runs them on a schedule
 (`.github/workflows/cron-jobs.yml`, and `ml-nightly.yml` at 02:00 MYT). To run one by hand:
-`.venv\Scripts\python scriptsun_job.py weather` (or warnings, forecast, flood, news, traffic,
+`.venv\Scripts\python scripts\run_job.py weather` (or warnings, forecast, flood, news, traffic,
 priority, cleanup).
+
+Real-world check for the model. Run these locally, once a day, until the news backfill says
+nothing is left. Each run stays inside the free Gemini and Open-Meteo quotas.
+
+```powershell
+.venv\Scripts\python scripts\backfill_news.py --max-calls 200          # real hazards from 12 months of news
+.venv\Scripts\python scripts\backfill_weather.py --cells-from-events   # weather where they happened
+cd server; ..\.venv\Scripts\python -m app.ml.models --dry-run          # train and evaluate, write nothing
+```
+
+Ownership check sample (spec §10): `.venv\Scripts\python scripts\sample_jurisdiction_check.py`
+writes 50 roads to `data/raw/`. Check each one against an official source, then record it in the
+app with **Confirm owner** or **Correct owner**.
 
 ## Design
 
@@ -81,6 +94,10 @@ Every P0 and P1 feature is built and runs on Supabase: road ownership for the Pe
 priority ranking, public reporting with photo checks, zones, road analysis, the prediction
 model, the ingestion jobs, the AI summary and assistant, Bahasa Melayu and the onboarding tour.
 Incidents are demo data, labelled DEMO DATA, until real reports arrive.
+
+The model is chosen on a validation period, scored once on an untouched test period (30-day gaps
+between them), and checked against real hazards from past news. Every road owner is
+**Provisional** until an officer checks it against an official source.
 
 Still to do, and needing a person rather than code: Clerk dashboard settings, pushing to GitHub,
 the Render and Netlify deploys, and the evidence and user-testing tasks. The list lives in

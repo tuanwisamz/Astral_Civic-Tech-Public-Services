@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 
 import { useApi, type Role } from '../app/auth'
 import { Button } from '../components/ui/Button'
+import { RoutePlate } from '../components/ui/RoutePlate'
 import { HazardLabel } from '../components/ui/HazardIcon'
 import { DemoBadge, ErrorBox, Loading } from '../components/ui/Status'
 import { useToast } from '../components/ui/Toast'
-import { formatNumber, formatRelative } from '../lib/format'
-import type { ModelCard, StateInfo } from '../lib/types'
+import { formatDate, formatNumber, formatRelative } from '../lib/format'
+import type { ModelCard, ModelMetrics, RealCheck, RoadClass, StateInfo } from '../lib/types'
 
 interface AdminUser {
   clerk_id: string
@@ -115,6 +117,7 @@ export default function Admin() {
       <DataSources />
       <ModelCardSection />
       <Agencies />
+      <OwnershipChecks />
     </div>
   )
 }
@@ -172,6 +175,67 @@ function DataSources() {
   )
 }
 
+const pct = (x: number | null | undefined) => (x == null ? '–' : `${Math.round(x * 100)}%`)
+
+/** The untouched test period, with the split it came from (judge feedback: choose on validation only). */
+function TestMetrics({ m }: { m: ModelMetrics }) {
+  const { t } = useTranslation()
+  const ci = m.test_pr_auc_ci
+  const stats: [string, string | number | null | undefined, string?][] = [
+    [t('admin.testPrAuc'), m.pr_auc, m.chosen === 'model' && ci ? t('admin.prAucRange', { lo: ci[0], hi: ci[1] }) : undefined],
+    [t('admin.baselinePrAuc'), m.baseline_pr_auc, m.chosen === 'baseline' && ci ? t('admin.prAucRange', { lo: ci[0], hi: ci[1] }) : undefined],
+    [t('admin.testBrier'), m.brier],
+    [t('admin.baselineBrier'), m.baseline_brier],
+    [t('admin.top10'), m.top10_capture == null ? undefined : pct(m.top10_capture)],
+  ]
+  return (
+    <>
+      {m.split && (
+        <p className="mt-3 text-sm">
+          {t('admin.chosenOnValidation')}
+          <span className="block text-road">{t('admin.splitDates', {
+            trainFrom: formatDate(m.split.train_from), trainTo: formatDate(m.split.train_to),
+            validFrom: formatDate(m.split.valid_from), validTo: formatDate(m.split.valid_to),
+            testFrom: formatDate(m.split.test_from), testTo: formatDate(m.split.test_to), gap: m.split.gap_days,
+          })}</span>
+        </p>
+      )}
+      <dl className="mt-3 flex flex-wrap gap-6 text-sm">
+        {stats.filter(([, v]) => v != null).map(([label, v, note]) => (
+          <div key={label} className="flex flex-col">
+            <dt className="order-2 text-road">{label}{note && <span className="block">{note}</span>}</dt>
+            <dd className="order-1 font-semibold tabular">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {m.test_by_horizon && (
+        <ul className="mt-2 text-sm text-road">
+          {Object.entries(m.test_by_horizon).map(([days, h]) => (
+            <li key={days}>{t('admin.horizonLine', { days, prAuc: h.pr_auc ?? '–', capture: pct(h.top10_capture) })}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+function RealCheckLine({ check }: { check?: RealCheck }) {
+  const { t } = useTranslation()
+  let body: string
+  if (!check || check.n === 0) body = t('admin.realNone')
+  else if (!check.enough) body = t('admin.realTooFew', { count: check.n })
+  else body = t('admin.realResult', {
+    share: pct(check.top20_share), count: check.n,
+    lo: pct(check.top20_ci?.[0]), hi: pct(check.top20_ci?.[1]), base: pct(check.baseline_top20_share),
+  })
+  return (
+    <div className="mt-3 text-sm">
+      <p><span className="font-semibold">{t('admin.realTitle')}: </span>{body}</p>
+      {check?.enough && <p className="text-road">{t('admin.realCaveat')}</p>}
+    </div>
+  )
+}
+
 /** FR-PRD-03: version, data, metrics, and a warning when trained on demo data. */
 function ModelCardSection() {
   const { t } = useTranslation()
@@ -191,13 +255,8 @@ function ModelCardSection() {
             </p>
             <p className="mt-1 text-sm">{m.algorithm}</p>
             <p className="text-sm text-road">{m.version}, {t('admin.trained', { when: formatRelative(m.trained_at), rows: formatNumber(m.training_rows) })}</p>
-            <dl className="mt-3 flex flex-wrap gap-6 text-sm">
-              {[['pr_auc', 'PR-AUC'], ['baseline_pr_auc', t('admin.baselinePrAuc')], ['brier', 'Brier'], ['baseline_brier', t('admin.baselineBrier')]]
-                .filter(([k]) => m.metrics[k] !== undefined)
-                .map(([k, label]) => (
-                  <div key={k} className="flex flex-col"><dt className="order-2 text-road">{label}</dt><dd className="order-1 font-semibold tabular">{m.metrics[k]}</dd></div>
-                ))}
-            </dl>
+            <TestMetrics m={m.metrics} />
+            <RealCheckLine check={m.metrics.real_check} />
             <p className="mt-3 max-w-prose text-sm">{m.limitations}</p>
           </li>
         ))}
@@ -233,6 +292,60 @@ function Agencies() {
           </li>
         ))}
       </ul>
+    </section>
+  )
+}
+
+interface CheckSummary {
+  segments: number
+  checked: number
+  corrected: number
+  checked_share: number | null
+  correct_share: number | null
+  by_class: { road_class: RoadClass; segments: number; checked: number; corrected: number }[]
+  check_first: { segment_id: number; name: string | null; ref: string | null; road_class: RoadClass; district: string; owner: string; score: number }[]
+}
+
+/** How much ownership has been checked against official sources, and where to check next (judge feedback). */
+function OwnershipChecks() {
+  const { t } = useTranslation()
+  const api = useApi()
+  const q = useQuery({ queryKey: ['jurisdiction-checks'], queryFn: () => api<CheckSummary>('/admin/jurisdiction-checks/summary') })
+  const d = q.data
+  return (
+    <section className="mt-12">
+      <h2 className="text-xl font-semibold">{t('admin.checksTitle')}</h2>
+      <p className="mt-1 max-w-prose text-road">{t('admin.checksBody')}</p>
+      {q.isError && <div className="mt-4"><ErrorBox error={q.error} /></div>}
+      {q.isPending && <Loading />}
+      {d && (
+        <>
+          <p className="mt-4 font-semibold">{t('admin.checkedShare', { checked: formatNumber(d.checked), total: formatNumber(d.segments), share: pct(d.checked_share) })}</p>
+          <p className="text-sm">{d.checked ? t('admin.correctShare', { share: pct(d.correct_share), corrected: d.corrected }) : t('admin.noChecksYet')}</p>
+          <ul className="mt-3 text-sm text-road">
+            {d.by_class.map((c) => (
+              <li key={c.road_class}>{t(`roadClass.${c.road_class}`)}: {t('admin.classLine', { checked: formatNumber(c.checked), segments: formatNumber(c.segments), corrected: c.corrected })}</li>
+            ))}
+          </ul>
+          <h3 className="mt-6 font-semibold">{t('admin.checkFirst')}</h3>
+          {d.check_first.length === 0 ? <p className="mt-2 text-road">{t('admin.allChecked')}</p> : (
+            <ol className="mt-2 border-y border-hairline bg-kerb">
+              {d.check_first.map((r) => (
+                <li key={r.segment_id} className="border-b border-hairline last:border-b-0">
+                  <Link to={`/analysis/${r.segment_id}`} className="grid gap-1 px-4 py-3 hover:bg-concrete md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_4rem] md:items-center">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <RoutePlate roadClass={r.road_class} routeRef={r.ref} />
+                      <span className="font-condensed text-lg font-semibold">{r.name ?? t('common.unnamedRoad')}</span>
+                    </span>
+                    <span className="text-sm text-road">{r.owner}, {r.district}</span>
+                    <span className="font-condensed text-lg font-semibold tabular md:text-right">{formatNumber(r.score, 1)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
+      )}
     </section>
   )
 }
