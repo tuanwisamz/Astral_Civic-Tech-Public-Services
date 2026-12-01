@@ -166,6 +166,80 @@ def test_check_summary_counts_corrections_and_lists_roads_to_check(api):
     assert sum(r["segments"] for r in body["by_class"]) == body["segments"]
 
 
+# --- evidence for the weights, deadlines and usability (judge feedback, round 2) -------------
+
+
+def test_a_ranking_vote_records_what_the_officer_saw_and_a_new_vote_replaces_it(api):
+    report(api("public"), hazard="SINKHOLE", severity=5, at=ON_TAMBUN)
+    officer = api("officer", "A")
+    assert officer.get("/api/v1/priority/feedback/2").json() is None
+    first = officer.post("/api/v1/priority/feedback", json={"segment_id": 2, "agrees": False, "reason": "LOWER"})
+    assert first.status_code == 201
+    assert first.json()["rank"] == 1 and first.json()["score"] > 0  # the sinkhole road tops its district
+    again = officer.post("/api/v1/priority/feedback", json={"segment_id": 2, "agrees": True, "reason": "LOWER"})
+    assert again.json()["agrees"] is True and again.json()["reason"] is None
+    rows = asyncio.run(sql("select agrees, weights from ranking_feedback"))
+    assert len(rows) == 1 and rows[0]["agrees"] is True
+    assert officer.get("/api/v1/priority/feedback/2").json()["agrees"] is True
+
+
+def test_a_ranking_vote_needs_staff_a_reason_and_the_officers_own_area(api):
+    assert api("public").post("/api/v1/priority/feedback", json={"segment_id": 2, "agrees": True}).status_code == 403
+    no_reason = api("officer", "A").post("/api/v1/priority/feedback", json={"segment_id": 2, "agrees": False})
+    assert no_reason.status_code == 422
+    other = api("officer", "KUL").post("/api/v1/priority/feedback", json={"segment_id": 2, "agrees": True})
+    assert other.status_code == 403
+
+
+def test_ranking_feedback_summary(api):
+    officer = api("officer", "A")
+    officer.post("/api/v1/priority/feedback", json={"segment_id": 1, "agrees": True})
+    officer.post(
+        "/api/v1/priority/feedback",
+        json={"segment_id": 2, "agrees": False, "reason": "HIGHER", "note": "Busy school route"},
+    )
+    body = api("admin").get("/api/v1/admin/ranking-feedback/summary").json()
+    assert body["votes"] == 2 and body["people"] == 1 and body["agree_share"] == 0.5
+    assert body["reasons"] == {"HIGHER": 1}
+    worst = body["most_disagreed"][0]
+    assert worst["segment_id"] == 2 and worst["disagree"] == 1 and worst["notes"] == ["Busy school route"]
+
+
+def test_a_report_is_timed_from_photo_to_submit_with_its_language(api):
+    c = api("public")
+    token = c.post("/api/v1/reports/capture-start", json={"language": "ms"}).json()["capture_token"]
+    checked = photo_check(c, token=token).json()["error"]["details"]["analysis_id"]  # AI blanked: manual
+    assert report(c, analysis_id=checked).status_code == 201
+    row = asyncio.run(sql("select * from report_timings where token = $1", token))[0]
+    assert row["language"] == "ms" and row["analyzed_at"] and row["submitted_at"] >= row["started_at"]
+    assert c.post("/api/v1/reports/capture-start", json={"language": "fr"}).status_code == 422
+
+
+def test_usability_summary_median_success_and_language_split(api):
+    asyncio.run(
+        sql("""
+        insert into report_timings (token, language, started_at, submitted_at) values
+          ('t1', 'en', now() - interval '1 hour', now() - interval '1 hour' + interval '30 seconds'),
+          ('t2', 'ms', now() - interval '1 hour', now() - interval '1 hour' + interval '90 seconds'),
+          ('t3', 'ms', now() - interval '1 hour', null),
+          ('old', 'en', now() - interval '40 days', now() - interval '40 days' + interval '10 seconds')""")
+    )
+    admin = api("admin")
+    body = admin.get("/api/v1/admin/usability/summary", params={"days": 7}).json()
+    assert body["overall"]["started"] == 3 and body["overall"]["submitted"] == 2
+    assert body["overall"]["median_s"] == 60.0 and body["overall"]["under_goal_share"] == 0.5
+    assert body["overall"]["success_rate"] == round(2 / 3, 4)
+    assert body["by_language"]["en"]["median_s"] == 30.0 and body["by_language"]["ms"]["success_rate"] == 0.5
+    longer = admin.get("/api/v1/admin/usability/summary", params={"days": 60}).json()
+    assert longer["overall"]["started"] == 4
+
+
+def test_assumed_deadlines_say_so_and_give_their_basis(api):
+    rules = api().get("/api/v1/meta/config").json()["sla_rules"]
+    assert rules["FEDERAL"]["assumed"] is False
+    assert all(rules[c]["assumed"] and rules[c]["basis"] for c in ("STATE", "MUNICIPAL", "EXPRESSWAY"))
+
+
 def test_search_by_route_number(api):
     items = api("officer", "A").get("/api/v1/segments/search", params={"q": "FT1"}).json()["items"]
     assert items and items[0]["name"] == "Jalan Sultan Azlan Shah"

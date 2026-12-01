@@ -156,9 +156,56 @@ export interface PriorityList {
   computed_at: string
 }
 
+export interface SlaRule {
+  temporary_hours: number
+  permanent_hours: number
+  assumed: boolean
+  basis: string
+}
+
+export type FeedbackReason = 'HIGHER' | 'LOWER' | 'ACTION' | 'AGENCY'
+
+export interface RankingVote {
+  segment_id: number
+  agrees: boolean
+  reason: FeedbackReason | null
+  note: string | null
+  rank: number | null
+  score: number | null
+  created_at: string
+}
+
+export interface FeedbackSummary {
+  votes: number
+  people: number
+  roads: number
+  agree_share: number | null
+  reasons: Partial<Record<FeedbackReason, number>>
+  most_disagreed: {
+    segment_id: number; name: string | null; ref: string | null; road_class: RoadClass; district: string | null
+    disagree: number; agree: number; reasons: FeedbackReason[] | null; notes: string[]
+  }[]
+}
+
+export interface ReportingStats {
+  started: number
+  submitted: number
+  success_rate: number | null
+  median_s: number | null
+  p90_s: number | null
+  under_goal_share: number | null
+}
+
+export interface UsabilitySummary {
+  goal_seconds: number
+  overall: ReportingStats
+  by_language: Partial<Record<'en' | 'ms' | 'unknown', ReportingStats>>
+}
+
 export interface MetaConfig {
   data_freshness: Record<string, string | null>
   synthetic_data_present: boolean
+  sla_rules?: Partial<Record<RoadClass, SlaRule>>
 }
 
 export interface Agency {

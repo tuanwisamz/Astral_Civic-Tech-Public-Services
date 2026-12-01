@@ -77,6 +77,13 @@ Ownership check sample (spec §10): `.venv\Scripts\python scripts\sample_jurisdi
 writes 50 roads to `data/raw/`. Check each one against an official source, then record it in the
 app with **Confirm owner** or **Correct owner**.
 
+Weight sensitivity (read-only): `.venv\Scripts\python scripts\priority_sensitivity.py` ranks each pilot
+area with each weight at ×0.5 to ×1.5 and writes `data/raw/priority_sensitivity_<date>.csv`. The
+latest result is in `docs/architechture.md` §11.1.
+
+User testing: follow `docs/user-testing.md`. Results show on the Admin page under **Ranking
+feedback** and **Reporting performance**.
+
 ## Design
 
 UI work follows `Client/astral/DESIGN.md` (the "Road paint" system). Read it before adding a screen.
@@ -97,7 +104,9 @@ Incidents are demo data, labelled DEMO DATA, until real reports arrive.
 
 The model is chosen on a validation period, scored once on an untouched test period (30-day gaps
 between them), and checked against real hazards from past news. Every road owner is
-**Provisional** until an officer checks it against an official source.
+**Provisional** until an officer checks it against an official source. The weights are stable
+under ±50% changes (§11.1), officers can vote on each road's priority, and deadlines that no agency
+has confirmed are marked "(assumed)".
 
 Still to do, and needing a person rather than code: Clerk dashboard settings, pushing to GitHub,
 the Render and Netlify deploys, and the evidence and user-testing tasks. The list lives in

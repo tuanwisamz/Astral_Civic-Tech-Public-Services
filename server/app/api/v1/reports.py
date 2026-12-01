@@ -30,6 +30,10 @@ IS_REPORTER_SQL = """(i.reported_by = :uid or exists (
     select 1 from report_analyses ra where ra.incident_id = i.id and ra.clerk_id = :uid))"""
 
 
+class CaptureStartIn(BaseModel):
+    language: str | None = Field(default=None, pattern="^(en|ms)$")  # UI language, for the usability split
+
+
 class ReportIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -101,8 +105,13 @@ async def _is_reporter(session: AsyncSession, incident_id: str, clerk_id: str) -
 
 
 @router.post("/capture-start", status_code=201)
-async def capture_start(user: CurrentUser = Depends(current_user), session: AsyncSession = Depends(get_session)):
-    """A single-use token for one photo from the in-app camera (U3a); /reports/analyze spends it."""
+async def capture_start(
+    body: CaptureStartIn | None = None,
+    user: CurrentUser = Depends(current_user),
+    session: AsyncSession = Depends(get_session),
+):
+    """A single-use token for one photo from the in-app camera (U3a); /reports/analyze spends it.
+    It also starts the report's timer (report_timings: photo to submit, spec G5)."""
     await usage.take(session, "capture", user.clerk_id)
     token = f"cap_{secrets.token_urlsafe(18)}"
     issued = await db.scalar(
@@ -110,6 +119,13 @@ async def capture_start(user: CurrentUser = Depends(current_user), session: Asyn
         "insert into capture_tokens (token, clerk_id) values (:t, :uid) returning issued_at",
         t=token,
         uid=user.clerk_id,
+    )
+    await db.rows(
+        session,
+        "insert into report_timings (token, language, started_at) values (:t, :lang, :at) returning token",
+        t=token,
+        lang=body.language if body else None,
+        at=issued,
     )
     await session.commit()
     return {"capture_token": token, "expires_at": iso(issued + CAPTURE_TTL)}
@@ -179,6 +195,11 @@ async def analyze(
             gps_lng=gps_lng,
             acc=gps_accuracy_m,
         )
+        await db.rows(
+            session,
+            "update report_timings set analyzed_at = now() where token = :t returning token",
+            t=capture_token,
+        )
         await session.commit()
 
     try:
@@ -213,7 +234,8 @@ async def submit(
     analysis = await db.row(
         session,
         """
-        select id, photo_path, ai_result, gps_lat, gps_lng, gps_accuracy_m, created_at from report_analyses
+        select id, photo_path, ai_result, gps_lat, gps_lng, gps_accuracy_m, created_at, capture_token
+        from report_analyses
         where id = :id and clerk_id = :uid and incident_id is null and created_at > now() - interval '24 hours'
         for update""",
         id=body.analysis_id,
@@ -227,6 +249,12 @@ async def submit(
         check_pin(body.lat, body.lng, analysis["gps_lat"], analysis["gps_lng"])
     seg, _ = await segments.nearest(session, body.lat, body.lng)
     await usage.take(session, "report", user.clerk_id)
+    # A merged duplicate is still a finished report, so the timer stops either way.
+    await db.rows(
+        session,
+        "update report_timings set submitted_at = now() where token = :t and submitted_at is null returning token",
+        t=analysis["capture_token"],
+    )
 
     dup = await incidents.find_duplicate(session, body.hazard_type, body.lat, body.lng)
     if dup:

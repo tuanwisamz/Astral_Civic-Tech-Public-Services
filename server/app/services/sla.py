@@ -2,12 +2,34 @@
 
 from datetime import datetime, timedelta
 
-# Federal hours come from the spec. The others are placeholders (plan §10 Q3).
+# Federal hours come from the spec. The others are placeholders (plan §10 Q3) until the agency
+# that owns the class confirms them; `basis` says where each figure comes from, and the UI marks
+# assumed ones (judge feedback: validate the deadlines).
 SLA_RULES = {
-    "FEDERAL": {"temporary_hours": 24, "permanent_hours": 72, "assumed": False},
-    "STATE": {"temporary_hours": 48, "permanent_hours": 168, "assumed": True},
-    "MUNICIPAL": {"temporary_hours": 72, "permanent_hours": 336, "assumed": True},
-    "EXPRESSWAY": {"temporary_hours": 24, "permanent_hours": 72, "assumed": True},
+    "FEDERAL": {
+        "temporary_hours": 24,
+        "permanent_hours": 72,
+        "assumed": False,
+        "basis": "JKR federal road maintenance terms: temporary patch in 24 h, permanent repair in 3 days (spec §2)",
+    },
+    "STATE": {
+        "temporary_hours": 48,
+        "permanent_hours": 168,
+        "assumed": True,
+        "basis": "Placeholder until JKR Negeri confirms its state road terms",
+    },
+    "MUNICIPAL": {
+        "temporary_hours": 72,
+        "permanent_hours": 336,
+        "assumed": True,
+        "basis": "Placeholder until the local council (PBT) confirms its terms",
+    },
+    "EXPRESSWAY": {
+        "temporary_hours": 24,
+        "permanent_hours": 72,
+        "assumed": True,
+        "basis": "Placeholder: the federal terms, until LLM confirms the concession terms",
+    },
 }
 
 _TEMP_MET = {"MITIGATED", "RESOLVED"}

@@ -61,6 +61,8 @@ ANONYMISE = [
     "update priority_profiles set created_by = :deleted where created_by = :uid",
     "update zones set created_by = :deleted where created_by = :uid",
     "update jurisdiction_overrides set created_by = :deleted where created_by = :uid",
+    # The vote stays (ranking evidence); each row gets its own id so one road can hold several.
+    "update ranking_feedback set clerk_id = 'deleted_' || gen_random_uuid() where clerk_id = :uid",
     "delete from capture_tokens where clerk_id = :uid",
     "delete from usage_daily where clerk_id = :uid",
     "delete from app_users where clerk_id = :uid",

@@ -10,7 +10,7 @@ import { HazardLabel } from '../components/ui/HazardIcon'
 import { DemoBadge, ErrorBox, Loading } from '../components/ui/Status'
 import { useToast } from '../components/ui/Toast'
 import { formatDate, formatNumber, formatRelative } from '../lib/format'
-import type { ModelCard, ModelMetrics, RealCheck, RoadClass, StateInfo } from '../lib/types'
+import type { FeedbackReason, FeedbackSummary, ModelCard, ModelMetrics, RealCheck, ReportingStats, RoadClass, StateInfo, UsabilitySummary } from '../lib/types'
 
 interface AdminUser {
   clerk_id: string
@@ -118,6 +118,8 @@ export default function Admin() {
       <ModelCardSection />
       <Agencies />
       <OwnershipChecks />
+      <RankingFeedbackSummary />
+      <ReportingPerformance />
     </div>
   )
 }
@@ -346,6 +348,130 @@ function OwnershipChecks() {
           )}
         </>
       )}
+    </section>
+  )
+}
+
+const REASONS: FeedbackReason[] = ['HIGHER', 'LOWER', 'ACTION', 'AGENCY']
+
+/** Do officers agree with the ranking? Votes come from Road Analysis (judge feedback: validate the weights). */
+function RankingFeedbackSummary() {
+  const { t } = useTranslation()
+  const api = useApi()
+  const q = useQuery({ queryKey: ['ranking-feedback'], queryFn: () => api<FeedbackSummary>('/admin/ranking-feedback/summary') })
+  const d = q.data
+  return (
+    <section className="mt-12">
+      <h2 className="text-xl font-semibold">{t('admin.feedbackTitle')}</h2>
+      <p className="mt-1 max-w-prose text-road">{t('admin.feedbackBody')}</p>
+      {q.isError && <div className="mt-4"><ErrorBox error={q.error} /></div>}
+      {q.isPending && <Loading />}
+      {d && (d.votes === 0 ? <p className="mt-4 text-road">{t('admin.noVotesYet')}</p> : (
+        <>
+          <p className="mt-4 font-semibold">{t('admin.agreeShare', { share: pct(d.agree_share), votes: d.votes, people: d.people, roads: d.roads })}</p>
+          <ul className="mt-2 text-sm text-road">
+            {REASONS.filter((r) => d.reasons[r]).map((r) => <li key={r}>{t(`feedback.reasons.${r}`)}: {d.reasons[r]}</li>)}
+          </ul>
+          {d.most_disagreed.length > 0 && (
+            <>
+              <h3 className="mt-6 font-semibold">{t('admin.mostDisagreed')}</h3>
+              <ol className="mt-2 border-y border-hairline bg-kerb">
+                {d.most_disagreed.map((r) => (
+                  <li key={r.segment_id} className="border-b border-hairline last:border-b-0">
+                    <Link to={`/analysis/${r.segment_id}`} className="block px-4 py-3 hover:bg-concrete">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <RoutePlate roadClass={r.road_class} routeRef={r.ref} />
+                        <span className="font-condensed text-lg font-semibold">{r.name ?? t('common.unnamedRoad')}</span>
+                        <span className="text-sm text-road">{r.district}</span>
+                      </span>
+                      <span className="mt-1 block text-sm">
+                        {t('admin.voteLine', { disagree: r.disagree, agree: r.agree })}
+                        {r.reasons && `: ${[...new Set(r.reasons)].map((x) => t(`feedback.reasons.${x}`)).join(', ')}`}
+                      </span>
+                      {r.notes.map((n, i) => <span key={i} className="block text-sm text-road">“{n}”</span>)}
+                    </Link>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </>
+      ))}
+    </section>
+  )
+}
+
+const seconds = (s: number | null) => (s == null ? '–' : `${formatNumber(s, 0)} s`)
+
+function StatsRow({ label, s, goal }: { label: string; s: ReportingStats; goal: number }) {
+  const { t } = useTranslation()
+  return (
+    <tr className="border-b border-hairline last:border-b-0">
+      <th scope="row" className="px-3 py-2 text-left font-medium">{label}</th>
+      <td className="px-3 py-2 tabular">{s.submitted} / {s.started}</td>
+      <td className="px-3 py-2 tabular">{pct(s.success_rate)}</td>
+      <td className="px-3 py-2 tabular">{seconds(s.median_s)}</td>
+      <td className="px-3 py-2 tabular">{seconds(s.p90_s)}</td>
+      <td className={`px-3 py-2 tabular ${s.under_goal_share != null && s.under_goal_share < 0.8 ? 'font-semibold text-overdue' : ''}`}>
+        {pct(s.under_goal_share)}
+        <span className="sr-only"> {t('admin.underGoal', { goal })}</span>
+      </td>
+    </tr>
+  )
+}
+
+/** Photo-to-submit time and success, by UI language (spec G5 and §9.4). A date reads one test session alone. */
+function ReportingPerformance() {
+  const { t } = useTranslation()
+  const api = useApi()
+  const [days, setDays] = useState(7)
+  const [day, setDay] = useState('')
+  const params = day ? { start: day } : { days }
+  const q = useQuery({
+    queryKey: ['usability', params],
+    queryFn: () => api<UsabilitySummary>('/admin/usability/summary', { params }),
+  })
+  const d = q.data
+  const rows = d ? ([['overall', d.overall], ...(['en', 'ms', 'unknown'] as const).flatMap((k) => (d.by_language[k] ? [[k, d.by_language[k]]] : []))] as [string, ReportingStats][]) : []
+  return (
+    <section className="mt-12">
+      <h2 className="text-xl font-semibold">{t('admin.usabilityTitle')}</h2>
+      <p className="mt-1 max-w-prose text-road">{t('admin.usabilityBody')}</p>
+      <div className="mt-4 flex flex-wrap items-end gap-4 text-sm">
+        <label className="block">
+          <span className="font-medium">{t('admin.period')}</span>
+          <select className={`${control} mt-1 block`} value={day ? '' : days} disabled={Boolean(day)} onChange={(e) => setDays(Number(e.target.value))}>
+            {[1, 7, 30, 90].map((n) => <option key={n} value={n}>{t('admin.lastDays', { count: n })}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="font-medium">{t('admin.sessionDay')}</span>
+          <input type="date" className={`${control} mt-1 block`} value={day} onChange={(e) => setDay(e.target.value)} />
+        </label>
+        {day && <Button variant="quiet" onClick={() => setDay('')}>{t('admin.clearDay')}</Button>}
+      </div>
+      {q.isError && <div className="mt-4"><ErrorBox error={q.error} /></div>}
+      {q.isPending && <Loading />}
+      {d && (d.overall.started === 0 ? <p className="mt-4 text-road">{t('admin.noReportsYet')}</p> : (
+        <div className="mt-4 overflow-x-auto">
+          <table className="min-w-full border-y border-hairline bg-kerb text-sm">
+            <thead>
+              <tr className="border-b border-hairline text-left text-road">
+                <th scope="col" className="px-3 py-2 font-medium"><span className="sr-only">{t('admin.language')}</span></th>
+                <th scope="col" className="px-3 py-2 font-medium">{t('admin.finished')}</th>
+                <th scope="col" className="px-3 py-2 font-medium">{t('admin.success')}</th>
+                <th scope="col" className="px-3 py-2 font-medium">{t('admin.median')}</th>
+                <th scope="col" className="px-3 py-2 font-medium">{t('admin.p90')}</th>
+                <th scope="col" className="px-3 py-2 font-medium">{t('admin.underGoal', { goal: d.goal_seconds })}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([k, s]) => <StatsRow key={k} label={t(`admin.lang.${k}`)} s={s} goal={d.goal_seconds} />)}
+            </tbody>
+          </table>
+          <p className="mt-2 text-sm text-road">{t('admin.usabilityNote')}</p>
+        </div>
+      ))}
     </section>
   )
 }

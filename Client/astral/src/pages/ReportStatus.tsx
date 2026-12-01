@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useParams } from 'react-router'
 
 import { useApi } from '../app/auth'
+import { AssumedDeadline } from '../components/ui/AssumedDeadline'
 import { buttonClass } from '../components/ui/Button'
 import { HazardLabel } from '../components/ui/HazardIcon'
 import { RoutePlate } from '../components/ui/RoutePlate'
@@ -59,7 +60,7 @@ export default function ReportStatus() {
                   </p>
                   {at && <p className="text-sm text-road">{formatDateTime(at)}</p>}
                   {i === current && r.sla_due_at && s !== 'RESOLVED' && (
-                    <p className="text-sm text-road">{t('tracking.dueBy', { when: formatRelative(r.sla_due_at) })}</p>
+                    <p className="text-sm text-road">{t('tracking.dueBy', { when: formatRelative(r.sla_due_at) })}<AssumedDeadline roadClass={r.road_class} /></p>
                   )}
                 </div>
               </li>

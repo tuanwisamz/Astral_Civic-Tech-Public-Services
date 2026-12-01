@@ -418,7 +418,34 @@
     "contractTo": "kontrak hingga {{date}}",
     "verifiedOn": "Disahkan {{date}}",
     "notVerified": "Belum disahkan",
-    "markVerified": "Tandakan disahkan"
+    "markVerified": "Tandakan disahkan",
+    "feedbackTitle": "Maklum balas kedudukan",
+    "feedbackBody": "Pegawai menyatakan di Analisis Jalan sama ada keutamaan jalan nampak betul. Ini menguji pemberat dengan pertimbangan mereka.",
+    "noVotesYet": "Belum ada undian.",
+    "agreeShare": "{{share}} setuju ({{votes}} undian daripada {{people}} orang untuk {{roads}} jalan)",
+    "mostDisagreed": "Paling tidak dipersetujui",
+    "voteLine": "{{disagree}} tidak setuju, {{agree}} setuju",
+    "usabilityTitle": "Prestasi laporan",
+    "usabilityBody": "Berapa lama laporan awam diambil, dari foto hingga hantar, dan berapa banyak foto menjadi laporan. Sasaran: bawah 60 saat (spesifikasi G5).",
+    "period": "Tempoh",
+    "lastDays_one": "Hari terakhir",
+    "lastDays_other": "{{count}} hari terakhir",
+    "sessionDay": "Atau satu hari ujian",
+    "clearDay": "Kosongkan hari",
+    "noReportsYet": "Tiada laporan dimulakan dalam tempoh ini.",
+    "finished": "Selesai / dimulakan",
+    "success": "Berjaya",
+    "median": "Masa median",
+    "p90": "90% dalam",
+    "underGoal": "Bawah {{goal}} s",
+    "lang": {
+      "overall": "Semua",
+      "en": "English",
+      "ms": "Bahasa Melayu",
+      "unknown": "Tidak direkod"
+    },
+    "usabilityNote": "Foto yang diambil semula dikira sebagai cubaan baharu. Merah: kurang daripada 80% bawah sasaran.",
+    "language": "Bahasa"
   },
   "errorPage": {
     "notFoundTitle": "Halaman ini tidak wujud",
@@ -722,5 +749,33 @@
   "myReports": {
     "emptyTitle": "Belum ada laporan",
     "emptyBody": "Bahaya yang anda laporkan dipaparkan di sini, bersama kemajuan pembaikannya."
+  },
+  "deadline": {
+    "assumed": "(andaian)",
+    "basis": {
+      "FEDERAL": "Terma jalan persekutuan JKR: ditampal dalam 24 jam, dibaiki dalam 3 hari.",
+      "STATE": "Nilai sementara sehingga JKR Negeri mengesahkan terma jalan negeri.",
+      "MUNICIPAL": "Nilai sementara sehingga pihak berkuasa tempatan mengesahkan termanya.",
+      "EXPRESSWAY": "Nilai sementara (terma persekutuan) sehingga LLM mengesahkan terma konsesi.",
+      "UNKNOWN": "Belum ada peraturan tarikh akhir untuk kelas jalan ini."
+    }
+  },
+  "feedback": {
+    "question": "Adakah keutamaan jalan ini nampak betul?",
+    "agree": "Nampak betul",
+    "disagree": "Nampak salah",
+    "why": "Apa yang salah?",
+    "reasons": {
+      "HIGHER": "Patut lebih tinggi",
+      "LOWER": "Patut lebih rendah",
+      "ACTION": "Tindakan disyorkan salah",
+      "AGENCY": "Agensi salah"
+    },
+    "note": "Catatan (pilihan)",
+    "noteHint": "Apa yang anda tahu tentang jalan ini yang tiada dalam skor.",
+    "send": "Hantar",
+    "thanks": "Terima kasih. Pandangan anda direkodkan.",
+    "youAgreed": "Anda kata ini nampak betul. Anda boleh tukar jawapan.",
+    "youDisagreed": "Anda kata: {{reason}}. Anda boleh tukar jawapan."
   }
 }

@@ -405,6 +405,23 @@ create table real_events (            -- migration 0011: real hazards from past 
   confidence numeric, geom geometry(Point,4326), created_at timestamptz default now()
 );
 
+create table ranking_feedback (       -- migration 0012: officers' votes on a road's priority (§11)
+  id bigserial primary key,
+  segment_id bigint not null references road_segments(id), clerk_id text not null,
+  agrees boolean not null,
+  reason text,                         -- HIGHER | LOWER | ACTION | AGENCY, required when agrees is false
+  note text,                           -- ≤300 chars
+  rank_in_district int, score numeric, weights jsonb not null,  -- what the officer saw
+  created_at timestamptz not null default now(),
+  unique (segment_id, clerk_id)        -- one vote per person per road; a new vote replaces it
+);
+
+create table report_timings (         -- migration 0012: photo-to-submit time per capture (§9)
+  token text primary key,              -- the capture token; no name, account or location
+  language text,                       -- en | ms, the UI language
+  started_at timestamptz not null default now(), analyzed_at timestamptz, submitted_at timestamptz
+);
+
 create table job_runs (
   id bigserial primary key, job text,
   started_at timestamptz, finished_at timestamptz,
@@ -507,6 +524,8 @@ sequenceDiagram
   BE-->>FE: ref_no, status, owner agency
 ```
 
+**Timing (spec G5, §9.4).** Each capture token starts a row in `report_timings`: started at the shutter, then the photo check, then submit (a merged duplicate counts as submitted). `capture_tokens` and unsubmitted photo checks are deleted after a day, so the timings live in their own table. It holds no name, account or location. `GET /admin/usability/summary` gives the median and 90th-percentile time, the share under 60 s, and the share of photos that end in a report, overall and by UI language. A date range reads one test session on its own. A retaken photo counts as a new attempt. The test kit is `docs/user-testing.md`.
+
 ---
 
 ## 10. Prediction Engine
@@ -578,6 +597,39 @@ sequenceDiagram
 3. Score = 100 × Σ wᵢcᵢ. Store the components (JSON) and the rank within the district.
 4. Apply the recommended-action rules (spec §6).
 5. `POST /priority/simulate` runs the same function in memory with custom weights and saves nothing.
+
+### 11.1 Are the weights right?
+
+The default weights are a judgement (spec §6). Two checks test them.
+
+**Sensitivity** (`scripts/priority_sensitivity.py`, read-only). For each pilot area, change one weight at a time (×0.5, ×0.75, ×1.25, ×1.5, the rest re-normalised) and rank again. It reports how many of the top 10 and top 20 roads stay, Kendall's tau over the top 50, and whether the #1 road changes. "Stable" = at least 8 of the top 10 stay.
+
+Result, 30 Nov 2026 (Supabase, default profile, 84 changed rankings):
+
+| Pilot area | Roads | Lowest top-10 kept | Lowest top-20 kept | Lowest tau (top 50) | #1 road changed |
+|---|---|---|---|---|---|
+| UTP | 5,293 | 9/10 (criticality ×1.5) | 17/20 (safety, severity, SLA) | 0.80 (severity ×1.5) | never |
+| Kinta | 17,591 | 9/10 (7 of 28 changes) | 20/20 | 0.85 (severity ×0.5) | never |
+| KL | 16,945 | 9/10 (2 of 28 changes) | 19/20 | 0.90 (severity ×0.5) | 3 of 28: safety ×0.5, ×0.75; SLA ×1.5 |
+
+- Every weight is stable for every change tested, ×0.5 to ×1.5: at least 9 of the top 10 roads stay.
+- The #1 road in KL is a near tie. Cutting the safety weight, or raising the SLA weight by half, puts another road first. All the same roads stay in the top 10.
+- Limits: incidents are still demo data, so severity, recurrence and SLA come from synthetic reports. Stable is not the same as right. Rerun this when real reports arrive, and read it with the officer feedback below.
+
+**Officer feedback.** On Road Analysis an officer answers "Does this road's priority look right?". A disagreement says which way: should rank higher, should rank lower, wrong action, or wrong agency, plus an optional note. The server stores the rank, score and weights the officer saw (`ranking_feedback`). Admin → Ranking feedback shows the agreement rate, the reasons, and the roads with the most disagreement. These votes, not our own opinion, decide whether a weight should change.
+
+### 11.2 Repair deadlines
+
+Each road class has a deadline rule in `services/sla.py`. Only the federal rule has a source. The others are placeholders until the owning agency confirms them. The app shows "(assumed)" next to an assumed deadline, with the basis on hover or tap (`/meta/config` → `sla_rules`).
+
+| Road class | Temporary patch | Permanent repair | Basis | Confirms it |
+|---|---|---|---|---|
+| Federal | 24 h | 3 days | JKR federal road maintenance terms (spec §2) | Confirmed |
+| State | 48 h | 7 days | Placeholder (assumed) | JKR Negeri |
+| Municipal | 72 h | 14 days | Placeholder (assumed) | Local council (PBT) |
+| Expressway | 24 h | 3 days | Placeholder: the federal terms (assumed) | LLM, under each concession |
+
+To change a rule after an agency confirms it, edit `SLA_RULES`: set the hours, set `assumed` to false, and write the source in `basis`.
 
 ---
 

@@ -2,6 +2,7 @@
 docs/*
 !docs/about.md
 !docs/architechture.md
+!docs/user-testing.md
 .env
 .env.*
 !.env.example

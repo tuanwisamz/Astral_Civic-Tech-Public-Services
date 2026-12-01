@@ -418,7 +418,34 @@
     "contractTo": "contract to {{date}}",
     "verifiedOn": "Confirmed {{date}}",
     "notVerified": "Not confirmed",
-    "markVerified": "Mark confirmed"
+    "markVerified": "Mark confirmed",
+    "feedbackTitle": "Ranking feedback",
+    "feedbackBody": "Officers say on Road Analysis whether a road's priority looks right. This checks the weights against their judgement.",
+    "noVotesYet": "No votes yet.",
+    "agreeShare": "{{share}} agree ({{votes}} votes from {{people}} people on {{roads}} roads)",
+    "mostDisagreed": "Most disagreed",
+    "voteLine": "{{disagree}} disagree, {{agree}} agree",
+    "usabilityTitle": "Reporting performance",
+    "usabilityBody": "How long a public report takes, from the photo to submit, and how many photos end in a report. Goal: under 60 seconds (spec G5).",
+    "period": "Period",
+    "lastDays_one": "Last day",
+    "lastDays_other": "Last {{count}} days",
+    "sessionDay": "Or one test day",
+    "clearDay": "Clear day",
+    "noReportsYet": "No reports started in this period.",
+    "finished": "Finished / started",
+    "success": "Success",
+    "median": "Median time",
+    "p90": "90% within",
+    "underGoal": "Under {{goal}} s",
+    "lang": {
+      "overall": "All",
+      "en": "English",
+      "ms": "Bahasa Melayu",
+      "unknown": "Not recorded"
+    },
+    "usabilityNote": "A retaken photo counts as a new attempt. Red: fewer than 80% under the goal.",
+    "language": "Language"
   },
   "errorPage": {
     "notFoundTitle": "This page doesn't exist",
@@ -722,5 +749,33 @@
   "myReports": {
     "emptyTitle": "No reports yet",
     "emptyBody": "Hazards you report appear here, with how far each repair has got."
+  },
+  "deadline": {
+    "assumed": "(assumed)",
+    "basis": {
+      "FEDERAL": "JKR federal road terms: patched within 24 hours, repaired within 3 days.",
+      "STATE": "Placeholder until JKR Negeri confirms the state road terms.",
+      "MUNICIPAL": "Placeholder until the local council confirms its terms.",
+      "EXPRESSWAY": "Placeholder (the federal terms) until LLM confirms the concession terms.",
+      "UNKNOWN": "No deadline rule for this road class yet."
+    }
+  },
+  "feedback": {
+    "question": "Does this road's priority look right?",
+    "agree": "Looks right",
+    "disagree": "Looks wrong",
+    "why": "What's wrong?",
+    "reasons": {
+      "HIGHER": "Should rank higher",
+      "LOWER": "Should rank lower",
+      "ACTION": "Wrong recommended action",
+      "AGENCY": "Wrong agency"
+    },
+    "note": "Note (optional)",
+    "noteHint": "What you know about this road that the score misses.",
+    "send": "Send",
+    "thanks": "Thanks. Your view is recorded.",
+    "youAgreed": "You said this looks right. You can change your answer.",
+    "youDisagreed": "You said: {{reason}}. You can change your answer."
   }
 }

@@ -24,6 +24,8 @@ RESET_TABLES = (
     "accidents",
     "report_analyses",
     "capture_tokens",
+    "report_timings",
+    "ranking_feedback",
     "usage_daily",
     "predictions",
     "weather_warnings",

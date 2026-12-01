@@ -12,6 +12,7 @@ import type { Agency, IncidentProps, LocateResult, PredictionProps, RoadClass, S
 import { Button, buttonClass } from '../ui/Button'
 import { HazardLabel } from '../ui/HazardIcon'
 import { RoutePlate } from '../ui/RoutePlate'
+import { AssumedDeadline } from '../ui/AssumedDeadline'
 import { ReferralStatus } from '../ui/ReferralStatus'
 import { DemoBadge, ErrorBox } from '../ui/Status'
 import { Term } from '../ui/Term'
@@ -163,6 +164,7 @@ function IncidentDetail({ props, staff, canEdit }: { props: IncidentProps; staff
           <span className={inc.sla_overdue ? 'font-semibold text-overdue' : ''}>
             {inc.sla_overdue && `${t('drawer.slaOverdue')}, `}{formatRelative(inc.sla_due_at)}
           </span>
+          {inc.sla_due_at && <AssumedDeadline roadClass={inc.road_class} />}
         </Row>
         <Row label={t('drawer.severity', { value: inc.severity })}>{t('drawer.confirmations', { count: inc.confirmations })}</Row>
         {inc.description && <Row label={t('drawer.description')}>{inc.description}</Row>}

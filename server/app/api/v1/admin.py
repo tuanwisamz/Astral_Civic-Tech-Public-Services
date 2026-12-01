@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel, Field
@@ -283,6 +283,119 @@ async def jurisdiction_checks(
             {k: r[k] for k in ("segment_id", "name", "ref", "road_class", "district", "owner", "maintainer", "score")}
             for r in first
         ],
+    }
+
+
+# --- evidence for the judges: ranking feedback and reporting performance ---------------------
+
+
+@router.get("/admin/ranking-feedback/summary")
+async def ranking_feedback(
+    _: CurrentUser = Depends(require_role("admin")), session: AsyncSession = Depends(get_session)
+):
+    """How often officers agree with the ranking, which way they think it is wrong, and the roads
+    with the most disagreement (with their notes)."""
+    totals = await db.row(
+        session,
+        """
+        select count(*) as votes, count(*) filter (where agrees) as agree,
+               count(distinct clerk_id) as people, count(distinct segment_id) as roads
+        from ranking_feedback""",
+    )
+    reasons = await db.rows(
+        session,
+        "select reason, count(*) as n from ranking_feedback where not agrees group by reason order by n desc",
+    )
+    roads = await db.rows(
+        session,
+        """
+        select f.segment_id, s.name, s.ref, s.road_class, d.name as district,
+               count(*) filter (where not f.agrees) as disagree, count(*) filter (where f.agrees) as agree,
+               (array_agg(f.reason order by f.created_at desc) filter (where not f.agrees)) as reasons,
+               (array_agg(f.note order by f.created_at desc) filter (where f.note is not null)) as notes
+        from ranking_feedback f join road_segments s on s.id = f.segment_id
+        left join districts d on d.id = s.district_id
+        group by f.segment_id, s.name, s.ref, s.road_class, d.name
+        having count(*) filter (where not f.agrees) > 0
+        order by disagree desc, agree, f.segment_id limit 10""",
+    )
+    votes = int(totals["votes"])
+    return {
+        "votes": votes,
+        "people": int(totals["people"]),
+        "roads": int(totals["roads"]),
+        "agree_share": round(int(totals["agree"]) / votes, 4) if votes else None,
+        "reasons": {r["reason"]: int(r["n"]) for r in reasons},
+        "most_disagreed": [{**r, "notes": (r["notes"] or [])[:5]} for r in roads],
+    }
+
+
+GOAL_SECONDS = 60  # spec G5: a public report with a photo in under 60 seconds
+
+
+@router.get("/admin/usability/summary")
+async def usability(
+    days: int = Query(default=7, ge=1, le=365),
+    start: date | None = None,
+    end: date | None = None,
+    _: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Reporting performance, photo to submit, overall and by UI language. A date range (start to
+    end, inclusive, Malaysia time) reads one test session on its own; otherwise the last `days`.
+    A retaken photo starts a new attempt, so success counts attempts, not people."""
+    if start is not None:
+        until = (end or start) + timedelta(days=1)
+        window = (
+            "started_at >= cast(:start as date) at time zone 'Asia/Kuala_Lumpur'"
+            " and started_at < cast(:until as date) at time zone 'Asia/Kuala_Lumpur'"
+        )
+        params = {"start": start, "until": until}
+    else:
+        window = "started_at > now() - make_interval(days => :days)"
+        params = {"days": days}
+    found = await db.rows(
+        session,
+        f"""
+        with t as (
+            select language, submitted_at, extract(epoch from submitted_at - started_at) as secs
+            from report_timings where {window}
+        )
+        select grouping(language) = 1 as overall, language, count(*) as started, count(submitted_at) as submitted,
+               percentile_cont(0.5) within group (order by secs) as median_s,
+               percentile_cont(0.9) within group (order by secs) as p90_s,
+               count(*) filter (where secs < :goal) as under_goal
+        from t group by grouping sets ((language), ())""",
+        goal=GOAL_SECONDS,
+        **params,
+    )
+
+    def view(r: dict | None) -> dict:
+        if r is None:
+            return {
+                "started": 0,
+                "submitted": 0,
+                "success_rate": None,
+                "median_s": None,
+                "p90_s": None,
+                "under_goal_share": None,
+            }
+        started, submitted = int(r["started"]), int(r["submitted"])
+        return {
+            "started": started,
+            "submitted": submitted,
+            "success_rate": round(submitted / started, 4) if started else None,
+            "median_s": None if r["median_s"] is None else round(float(r["median_s"]), 1),
+            "p90_s": None if r["p90_s"] is None else round(float(r["p90_s"]), 1),
+            "under_goal_share": round(int(r["under_goal"]) / submitted, 4) if submitted else None,
+        }
+
+    overall = next((r for r in found if r["overall"]), None)
+    return {
+        "goal_seconds": GOAL_SECONDS,
+        "window": {"start": start, "end": end or start} if start else {"days": days},
+        "overall": view(overall),
+        "by_language": {(r["language"] or "unknown"): view(r) for r in found if not r["overall"]},
     }
 
 

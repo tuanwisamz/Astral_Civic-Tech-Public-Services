@@ -9,6 +9,7 @@ import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet'
 
 import { useApi, useAuthState } from '../app/auth'
 import { CameraCapture } from '../components/report/CameraCapture'
+import { AssumedDeadline } from '../components/ui/AssumedDeadline'
 import { Button, buttonClass } from '../components/ui/Button'
 import { Field } from '../components/ui/Field'
 import { HazardIcon } from '../components/ui/HazardIcon'
@@ -150,7 +151,7 @@ function PhotoStep({ busy, error, onShot }: { busy: boolean; error: unknown; onS
 }
 
 export default function Report() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const api = useApi()
   const auth = useAuthState()
   const [step, setStep] = useState<Step>('photo')
@@ -192,7 +193,8 @@ export default function Report() {
     setCaptureError(null)
     try {
       // The token ties this photo to the in-app camera; the photo check must follow within 10 minutes.
-      const { capture_token } = await api<{ capture_token: string; expires_at: string }>('/reports/capture-start', { method: 'POST' })
+      const { capture_token } = await api<{ capture_token: string; expires_at: string }>('/reports/capture-start', {
+        method: 'POST', body: { language: i18n.language === 'ms' ? 'ms' : 'en' } })
       const ext = photo.type === 'image/webp' ? 'webp' : 'jpg'
       setShot({ file: new File([photo], `report.${ext}`, { type: photo.type }), url: URL.createObjectURL(photo), token: capture_token, fix, takenAt: new Date().toISOString() })
       setPosition([fix.lat, fix.lng])
@@ -428,7 +430,7 @@ export default function Report() {
             </div>
             {result.sla_due_at && (
               <div className="grid grid-cols-[8rem_1fr] gap-2 py-3 text-sm">
-                <dt className="text-road">{t('drawer.sla')}</dt><dd>{t('report.slaBy', { when: formatRelative(result.sla_due_at) })}</dd>
+                <dt className="text-road">{t('drawer.sla')}</dt><dd>{t('report.slaBy', { when: formatRelative(result.sla_due_at) })}<AssumedDeadline roadClass={result.segment.road_class} /></dd>
               </div>
             )}
           </dl>

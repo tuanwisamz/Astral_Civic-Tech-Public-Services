@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +34,25 @@ class ProfileUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     weights: dict[str, float]
     is_default: bool | None = None
+
+
+class FeedbackIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    segment_id: int
+    agrees: bool
+    # Which way it's wrong: should rank higher, lower, wrong recommended action, wrong agency.
+    reason: str | None = Field(default=None, pattern="^(HIGHER|LOWER|ACTION|AGENCY)$")
+    note: str | None = Field(default=None, max_length=300)
+
+    @model_validator(mode="after")
+    def disagreement_says_why(self):
+        if self.agrees:
+            self.reason = None
+        elif self.reason is None:
+            raise ValueError("Say why the priority looks wrong")
+        self.note = self.note or None
+        return self
 
 
 class ZoneCreate(BaseModel):
@@ -208,6 +227,64 @@ async def export(
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="priority-{stamp}.csv"'},
     )
+
+
+# --- officer feedback on the ranking (judge feedback: validate the weights) ------------------
+
+
+@router.get("/priority/feedback/{segment_id}")
+async def my_feedback(
+    segment_id: int, user: CurrentUser = Depends(require_role(*STAFF)), session: AsyncSession = Depends(get_session)
+):
+    """This person's vote on the road, or null."""
+    return await db.row(
+        session,
+        """
+        select segment_id, agrees, reason, note, rank_in_district as rank, score, created_at
+        from ranking_feedback where segment_id = :sid and clerk_id = :uid""",
+        sid=segment_id,
+        uid=user.clerk_id,
+    )
+
+
+@router.post("/priority/feedback", status_code=201)
+async def give_feedback(
+    body: FeedbackIn, user: CurrentUser = Depends(require_role(*STAFF)), session: AsyncSession = Depends(get_session)
+):
+    """Does this road's priority look right? The server records the rank and score the person saw
+    (default profile, within the road's district, as on Road Analysis). A new vote replaces the old."""
+    sc = await scope.for_user(session, user)
+    await scope.ensure_segment_in_scope(session, sc, body.segment_id)
+    district = await db.scalar(
+        session, "select district_id::text from road_segments where id = :sid", sid=body.segment_id
+    )
+    profile = await ranking.default_profile(session)
+    weights = normalise_weights(profile["weights"])
+    requested, params = ("s.district_id = cast(:d as uuid)", {"d": district}) if district else ("true", {})
+    ranked, _ = await ranking.rank(
+        session, weights, sc.sql, requested, {**sc.params, **params}, limit=1, segment_id=body.segment_id
+    )
+    seen = ranked[0] if ranked else {}
+    found = await db.row(
+        session,
+        """
+        insert into ranking_feedback (segment_id, clerk_id, agrees, reason, note, rank_in_district, score, weights)
+        values (:sid, :uid, :agrees, :reason, :note, :rank, :score, cast(:w as jsonb))
+        on conflict (segment_id, clerk_id) do update set agrees = excluded.agrees, reason = excluded.reason,
+            note = excluded.note, rank_in_district = excluded.rank_in_district, score = excluded.score,
+            weights = excluded.weights, created_at = now()
+        returning segment_id, agrees, reason, note, rank_in_district as rank, score, created_at""",
+        sid=body.segment_id,
+        uid=user.clerk_id,
+        agrees=body.agrees,
+        reason=body.reason,
+        note=body.note,
+        rank=seen.get("rank_in_district"),
+        score=seen.get("score"),
+        w=weights,
+    )
+    await session.commit()
+    return found
 
 
 # --- zones ------------------------------------------------------------------------------------

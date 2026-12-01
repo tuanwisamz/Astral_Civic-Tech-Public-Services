@@ -7,6 +7,7 @@ import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContai
 import { useApi, useAuthState } from '../app/auth'
 import { OwnershipCheck } from '../components/incident/OwnershipCheck'
 import { BreakdownBar } from '../components/priority/BreakdownBar'
+import { RankingFeedback } from '../components/priority/RankingFeedback'
 import { Button, buttonClass } from '../components/ui/Button'
 import { HazardLabel } from '../components/ui/HazardIcon'
 import { RoutePlate } from '../components/ui/RoutePlate'
@@ -155,6 +156,7 @@ function Analysis({ id }: { id: number }) {
           </div>
           {p.recommended_action && <p className="mt-3 font-medium">{p.recommended_action}</p>}
           {p.refer_to.length > 0 && <p className="text-sm text-road">{t('priority.referTo', { agencies: p.refer_to.join(', ') })}</p>}
+          <RankingFeedback key={a.segment_id} segmentId={a.segment_id} />
         </Section>
       )}
 

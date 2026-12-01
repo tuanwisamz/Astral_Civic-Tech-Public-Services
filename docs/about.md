@@ -36,6 +36,12 @@ Each road gets a score out of 100. Each part is a percentile within the area bei
 
 Officers can change the weights and see the ranking update instantly ("what-if"). Each road also gets a recommended action, such as "Temporary patch ≤ 24 h, permanent ≤ 3 days" or "Close lane; geotechnical investigation", and the agency it should be referred to.
 
+**Are the weights right?** Two checks test them:
+- **Sensitivity.** We changed each weight by −50% to +50% and ranked every road again. In all 84 rankings, at least 9 of the top 10 roads in each pilot area stayed in the top 10. So no single weight decides the result. These rankings still use demo reports, so we'll rerun the check when real reports arrive.
+- **Officers' judgement.** On each road's analysis page an officer can say whether its priority looks right, and if not, which way it's wrong. The Admin page shows how often officers agree, and which roads they dispute.
+
+**Repair deadlines.** Only the federal deadline (patch in 24 hours, repair in 3 days) comes from a source: the JKR terms. State, council and expressway deadlines are placeholders until each agency confirms them. The app marks these "(assumed)" and says why.
+
 ## Who uses it
 
 | Role | What they can do |
@@ -103,6 +109,17 @@ The app works like the real thing, but some data is generated for the demo, and 
 Demo records carry a **DEMO DATA** label and can be hidden with one switch. The model card states how much of its training data was demo data. With real reports, the same pipeline retrains itself every night.
 
 Good scores on demo data only show that the pipeline works. They can't show real-world accuracy. So the model is also checked against **real hazards from 12 months of past Malaysian news**. These are kept out of training and off the map. The model card shows how many of them fell on the roads the model ranked riskiest, compared with chance. The news backfill runs daily within the free Gemini quota, so this result fills in as it completes.
+
+## Testing with users
+
+Civil engineering students and lecturers test the app in English and Bahasa Melayu (spec §9.4). The tasks are:
+- report a pothole on a phone
+- find the top road in a district
+- explain why it ranks first
+- check a road's owner
+- say whether the top 5 rankings look right
+
+Targets: 80% of tasks succeed, a SUS score of 70 or more, and a report in under 60 seconds. The app times each report itself, from photo to submit, and splits the result by language. It records no names. The test kit is `docs/user-testing.md`.
 
 ## Design and HCI basis
 
