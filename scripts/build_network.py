@@ -1,12 +1,15 @@
-"""T1.2–T1.6: boundaries, agencies, road segments and their enrichment → Supabase.
+"""T1.2–T1.6: boundaries, agencies, road segments and their enrichment → Supabase. Perak only.
 
 Reads the GeoParquet files written by extract_osm.py and data/geology.geojson, then replaces
-states' geometry, districts, agencies, zones (karst / ex-mining) and road_segments.
+states' geometry, Perak's districts, agencies, zones (karst / ex-mining) and road_segments.
 
-    .venv\\Scripts\\python scripts\\build_network.py [--dry-run] [--force]
+    .venv\\Scripts\\python scripts\\build_network.py [--dry-run] [--use-cache]
 
---force is needed if the database already holds real (non-synthetic) incidents, because
-reloading segments cascades into incidents.
+Reloading keeps the real records: demo (synthetic) incidents and accidents, predictions and
+other derived rows are deleted, then each real incident and accident is snapped to the new
+network by its saved location (50 m for app reports, 200 m for news). Real records that no
+longer fall on a Perak road are deleted. Nothing is truncated, so news_items (the news job's
+memory of what it has read) and report history survive.
 """
 
 import argparse
@@ -28,6 +31,7 @@ from app.services.jurisdiction import (  # noqa: E402  (path set up by common)
     jkr_state_key,
     responsible,
 )
+from app.services.traffic import ADT_SOURCE, HEAVY_PCT, estimate_adt  # noqa: E402
 
 NS = uuid.UUID("5a2e1d1c-6a4b-4c1e-9f0e-1b2a3c4d5e6f")
 ISO_TO_STATE = {
@@ -39,17 +43,36 @@ STATE_NAMES = {
     "T": "Terengganu", "D": "Kelantan", "J": "Johor", "M": "Melaka", "N": "Negeri Sembilan",
     "KUL": "Kuala Lumpur", "PJY": "Putrajaya",
 }
-# Pilot areas (plan D13), in priority order: a segment in both the UTP circle and Kinta is UTP.
-PILOT_DISTRICTS = {"KINTA": ("A", "Kinta"), "KL": ("KUL", "Kuala Lumpur")}
+PERAK = "A"
 MAX_SEGMENT_M = 1000
 HIGHWAY_RANK = ["motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
                 "living_street", "service"]
-
-# Assumed ADT where no RTVM census station applies (T1.7). Labelled CLASS_DEFAULT, so the
-# priority engine marks usage as estimated.
-CLASS_ADT = {"EXPRESSWAY": (40000, 0.15), "FEDERAL": (20000, 0.20), "STATE": (8000, 0.12),
-             "MUNICIPAL": (3000, 0.05), "UNKNOWN": (3000, 0.05)}
+URBAN_RADIUS_M = 3000  # within this of a town or city point counts as urban for the traffic estimate
 CLASS_CRITICALITY = {"EXPRESSWAY": 0.6, "FEDERAL": 0.6, "STATE": 0.4, "MUNICIPAL": 0.2, "UNKNOWN": 0.2}
+
+# Perak's councils (PBT) by district. OSM has a boundary only for MB Ipoh; elsewhere a council's
+# area is its district, split between councils by the nearest council town where a district
+# has several. Every owner stays Provisional until an officer checks it (architechture.md §7).
+# Bagan Datuk was part of Hilir Perak, so MP Teluk Intan is assumed there: confirm.
+PERAK_COUNCILS = {
+    "Kinta": [("Majlis Bandaraya Ipoh", None), ("Majlis Daerah Batu Gajah", None)],
+    "Perak Tengah": [("Majlis Daerah Perak Tengah", None)],
+    "Larut, Matang dan Selama": [("Majlis Perbandaran Taiping", (100.741, 4.851)),
+                                  ("Majlis Daerah Selama", (100.687, 5.217))],
+    "Hulu Perak": [("Majlis Daerah Gerik", (101.127, 5.428)), ("Majlis Daerah Lenggong", (100.971, 5.104)),
+                   ("Majlis Daerah Pengkalan Hulu", (100.999, 5.705))],
+    "Manjung": [("Majlis Perbandaran Manjung", None)],
+    "Hilir Perak": [("Majlis Perbandaran Teluk Intan", None)],
+    "Bagan Datuk": [("Majlis Perbandaran Teluk Intan", None)],
+    "Kuala Kangsar": [("Majlis Perbandaran Kuala Kangsar", None)],
+    "Kampar": [("Majlis Daerah Kampar", None)],
+    "Batang Padang": [("Majlis Daerah Tapah", None)],
+    "Muallim": [("Majlis Daerah Tanjong Malim", None)],
+    "Kerian": [("Majlis Daerah Kerian", None)],
+}
+# Districts of the Kinta Valley tin belt: their lakes and ponds are counted as old mining land.
+TIN_BELT = {"Kinta", "Kampar", "Batang Padang", "Larut, Matang dan Selama"}
+KARST_BUFFER_M = 500
 
 
 def uid(key: str) -> str:
@@ -78,9 +101,13 @@ def load_boundaries():
     districts = pd.concat([districts[~districts.code.isin(["KUL", "PJY"])], ft[["code", "name", "geometry"]]],
                           ignore_index=True)
     districts = gpd.GeoDataFrame(districts, geometry="geometry", crs=WGS84)
+    districts = districts[districts.code == PERAK].reset_index(drop=True)  # Perak only
     districts["id"] = [uid(f"district:{c}:{n}") for c, n in zip(districts.code, districts.name)]
+    missing = set(PERAK_COUNCILS) - set(districts.name)
+    if missing:
+        raise SystemExit(f"Perak districts not found in OSM boundaries: {sorted(missing)}")
 
-    councils = b[(b.admin_level == 7) & b.name.fillna("").str.match(r"^(Majlis|Dewan Bandaraya|Perbadanan)")]
+    councils = b[(b.admin_level == 7) & (b.name == "Majlis Bandaraya Ipoh")]
     return states, districts, councils
 
 
@@ -94,21 +121,13 @@ def build_agencies(states, districts, councils, operators: set[str]):
                      "parent_id": uid(f"agency:{parent}") if parent else None, "geometry": geom, **extra})
 
     add("JKR_HQ", "JKR_HQ", "JKR Malaysia (HQ)")
-    for code in states.code:
-        name = f"JKR Wilayah Persekutuan {STATE_NAMES[code]}" if code in ("KUL", "PJY") else f"JKR Negeri {STATE_NAMES[code]}"
-        add(jkr_state_key(code), "JKR_STATE", name, code, "JKR_HQ")
+    add(jkr_state_key(PERAK), "JKR_STATE", f"JKR Negeri {STATE_NAMES[PERAK]}", PERAK, "JKR_HQ")
     for d in districts.itertuples():
-        key = jkr_district_key(d.code, d.name)
-        if key.startswith("JKR_DISTRICT"):
-            add(key, "JKR_DISTRICT", f"JKR Daerah {d.name}", d.code, jkr_state_key(d.code))
+        add(jkr_district_key(d.code, d.name), "JKR_DISTRICT", f"JKR Daerah {d.name}", d.code, jkr_state_key(d.code))
 
-    # Federal maintenance concessionaires (spec §2). Contracts are in transition in 2026, so
-    # none is marked verified; an admin confirms them (§5.10).
+    # Federal maintenance concessionaire for the northern zone, which includes Perak (spec §2).
+    # Not verified: an admin confirms it (§5.10).
     add("FED_MAINT:NORTH", "FED_MAINT_CONCESSIONAIRE", "Belati Wangsa (M) Sdn Bhd")
-    add("FED_MAINT:CENTRAL_EAST", "FED_MAINT_CONCESSIONAIRE", "Roadcare (M) Sdn Bhd", contract_valid_to="2027-02-16")
-    add("FED_MAINT:SOUTH", "FED_MAINT_CONCESSIONAIRE", "Selia Selenggara Selatan Sdn Bhd")
-    # Open question §9 Q2: nobody has confirmed who maintains federal roads in KL and Putrajaya.
-    add("FED_MAINT:FT", "FED_MAINT_CONCESSIONAIRE", "Federal road maintainer, KL and Putrajaya (to be confirmed)")
 
     add("LLM", "LLM", "Lembaga Lebuhraya Malaysia")
     add("JMG", "JMG", "Jabatan Mineral dan Geosains Malaysia")
@@ -116,33 +135,50 @@ def build_agencies(states, districts, councils, operators: set[str]):
     for op in sorted(operators):
         add(f"EXPRESSWAY:{op}", "EXPRESSWAY_CONCESSIONAIRE", op)
 
-    # Councils (PBT) with polygons, for municipal roads in the pilots.
-    kinta = districts[(districts.code == "A") & (districts.name == "Kinta")].geometry.iloc[0]
-    for c in councils.itertuples():
-        add(f"PBT:{c.name}", "PBT", c.name, None, None, c.geometry)
-    kl = states[states.code == "KUL"].geometry.iloc[0]
-    pjy = states[states.code == "PJY"].geometry.iloc[0]
-    add("PBT:Dewan Bandaraya Kuala Lumpur", "PBT", "Dewan Bandaraya Kuala Lumpur", "KUL", None, kl)
-    add("PBT:Perbadanan Putrajaya", "PBT", "Perbadanan Putrajaya", "PJY", None, pjy)
-    # OSM has no polygon for Majlis Daerah Batu Gajah; plan §6 assumes it covers the rest of Kinta.
-    mbi = councils[councils.name == "Majlis Bandaraya Ipoh"]
-    if len(mbi):
-        rest = kinta.difference(mbi.geometry.union_all())
-        add("PBT:Majlis Daerah Batu Gajah", "PBT", "Majlis Daerah Batu Gajah", "A", None, rest,
-            contact={"note": "Area derived as Kinta district minus MB Ipoh; confirm the boundary"})
-    # Seri Iskandar's council (plan A2). OSM has no polygon for it either; plan §3 Q1 assumes it
-    # covers the whole of Perak Tengah district.
-    perak_tengah = districts[(districts.code == "A") & (districts.name == "Perak Tengah")]
-    if len(perak_tengah):
-        add("PBT:Majlis Daerah Perak Tengah", "PBT", "Majlis Daerah Perak Tengah", "A", None,
-            perak_tengah.geometry.iloc[0],
-            contact={"note": "Area assumed to be the whole Perak Tengah district; confirm the boundary"})
+    for name, geom, note in council_areas(districts, councils):
+        add(f"PBT:{name}", "PBT", name, PERAK, None, geom, contact={"note": note} if note else None)
 
     agencies = gpd.GeoDataFrame(rows, geometry="geometry", crs=WGS84)
     for col in ("contract_valid_to", "contact"):
         if col not in agencies:
             agencies[col] = None
     return agencies
+
+
+def council_areas(districts, councils) -> list[tuple[str, object, str | None]]:
+    """(council name, area, note) for every Perak council, one row per council.
+
+    MB Ipoh uses its OSM boundary and MD Batu Gajah takes the rest of Kinta. A district with one
+    council gives it the whole district; a district with several is split by the nearest
+    council town (Voronoi cells clipped to the district). The note says what was assumed."""
+    areas: dict[str, list] = {}
+    notes: dict[str, str] = {}
+    mbi = councils.geometry.union_all() if len(councils) else None
+    for d in districts.itertuples():
+        entries = PERAK_COUNCILS[d.name]
+        if d.name == "Kinta":
+            if mbi is None:
+                raise SystemExit("OSM has no boundary for Majlis Bandaraya Ipoh")
+            areas.setdefault("Majlis Bandaraya Ipoh", []).append(mbi.intersection(d.geometry))
+            areas.setdefault("Majlis Daerah Batu Gajah", []).append(d.geometry.difference(mbi))
+            notes["Majlis Daerah Batu Gajah"] = "Area derived as Kinta district minus MB Ipoh; confirm the boundary"
+        elif len(entries) == 1:
+            name = entries[0][0]
+            areas.setdefault(name, []).append(d.geometry)
+            notes.setdefault(name, f"Area assumed to be the whole {d.name} district; confirm the boundary")
+            if len([n for n in PERAK_COUNCILS.values() if n[0][0] == name]) > 1:
+                notes[name] = "Area assumed to cover the whole of the districts it serves; confirm the boundary"
+        else:
+            town_pts = gpd.GeoSeries(gpd.points_from_xy([t[1][0] for t in entries], [t[1][1] for t in entries]),
+                                     crs=WGS84).to_crs(METRIC_CRS)
+            district_m = gpd.GeoSeries([d.geometry], crs=WGS84).to_crs(METRIC_CRS).iloc[0]
+            cells = shapely.voronoi_polygons(shapely.MultiPoint(list(town_pts)), extend_to=district_m.buffer(5000))
+            for (name, _), pt in zip(entries, town_pts):
+                cell = next(c for c in cells.geoms if c.contains(pt))
+                area = gpd.GeoSeries([cell.intersection(district_m)], crs=METRIC_CRS).to_crs(WGS84).iloc[0]
+                areas.setdefault(name, []).append(area)
+                notes[name] = f"Area assumed: the part of {d.name} nearest to this council's town; confirm the boundary"
+    return [(name, shapely.union_all(parts), notes.get(name)) for name, parts in areas.items()]
 
 
 # --- segments -------------------------------------------------------------------------------
@@ -162,22 +198,16 @@ def authoritative_ref(ref: str | None) -> str:
 
 
 def pilot_areas(districts) -> gpd.GeoDataFrame:
-    """The exact pilot areas: a circle around UTP, then the Kinta and KL district polygons."""
+    """The focus area: a 15 km circle around UTP Seri Iskandar (plan A2). Everything else in
+    Perak is tagged PERAK."""
     utp = gpd.GeoSeries(gpd.points_from_xy([UTP[0]], [UTP[1]]), crs=WGS84).to_crs(METRIC_CRS).buffer(UTP_RADIUS_M)
-    rows = [{"pilot": "UTP", "geometry": utp.to_crs(WGS84).iloc[0]}]
-    for pilot, (code, name) in PILOT_DISTRICTS.items():
-        rows.append({"pilot": pilot, "geometry": districts[(districts.code == code) & (districts.name == name)]
-                     .geometry.iloc[0]})
-    return gpd.GeoDataFrame(rows, geometry="geometry", crs=WGS84)
+    return gpd.GeoDataFrame([{"pilot": "UTP", "geometry": utp.to_crs(WGS84).iloc[0]}], geometry="geometry", crs=WGS84)
 
 
 def assign_pilot(points: gpd.GeoSeries, areas: gpd.GeoDataFrame) -> pd.Series:
-    """Pilot of each point, or None; the first matching area in PILOT order wins."""
+    """UTP inside the focus circle, PERAK elsewhere."""
     hit = gpd.sjoin(gpd.GeoDataFrame(geometry=points.to_crs(WGS84)), areas, predicate="within", how="left")
-    order = {p: i for i, p in enumerate(areas.pilot)}
-    hit["rank"] = hit.pilot.map(order)
-    best = hit.sort_values("rank").groupby(level=0).pilot.first()
-    return best.reindex(points.index)
+    return hit.groupby(level=0).pilot.first().reindex(points.index).fillna("PERAK")
 
 
 def build_segments(districts, areas):
@@ -186,13 +216,10 @@ def build_segments(districts, areas):
     pieces = gpd.overlay(roads, districts[["code", "name", "id", "geometry"]].rename(
         columns={"name": "district", "id": "district_id"}), how="intersection", keep_geom_type=True)
     pieces = pieces.explode(index_parts=False).reset_index(drop=True)  # unique labels for the joins below
-    log(f"pieces after cutting at district borders: {len(pieces):,}")
+    log(f"pieces inside Perak's districts: {len(pieces):,}")
 
     pieces["route"] = pieces.ref.map(authoritative_ref)
-    pilot = assign_pilot(pieces.representative_point(), areas).notna()
     major = pieces.highway.isin({"motorway", "trunk", "primary", "motorway_link", "trunk_link", "primary_link"})
-    pieces = pieces[pilot | (pieces.route != "") | major]  # pilot clip: bboxes were generous
-    log(f"pieces kept (pilots: all roads; elsewhere: routes and major roads): {len(pieces):,}")
     # University campuses maintain their own internal roads (plan §3 Q2); public routes through them stay.
     campus_file = RAW / "campuses.parquet"
     if campus_file.exists():
@@ -238,13 +265,48 @@ def build_segments(districts, areas):
 
 # --- enrichment -----------------------------------------------------------------------------
 
-def enrich(segs, agencies, areas):
+def geology_areas(districts) -> gpd.GeoDataFrame:
+    """Limestone (karst) and old mining land: the hand-drawn outlines in data/geology.geojson
+    (approximate, Kinta) plus evidence mapped in OSM across Perak (extract_osm.py):
+    - old mining land: quarries anywhere, and lakes and ponds in the tin-belt districts;
+    - limestone: 500 m around cave entrances, and around cliffs, bare rock and peaks within
+      2 km of a cave (limestone hills are where Perak's caves are).
+    One row per kind and source, so the Zones page lists a handful of areas, not every pond."""
+    hand = gpd.read_file(DATA / "geology.geojson").to_crs(WGS84)
+    hand = hand[hand.intersects(districts.geometry.union_all())]  # Perak's outlines only (the file also has KL)
+    hand["source"] = "Hand-drawn outline (approximate)"
+    rows = [hand[["kind", "name", "source", "geometry"]]]
+    osm_file = RAW / "geology_osm.parquet"
+    if osm_file.exists():
+        osm = gpd.read_parquet(osm_file).to_crs(METRIC_CRS)
+        tin = districts[districts.name.isin(TIN_BELT)].to_crs(METRIC_CRS).geometry.union_all()
+        water = osm[(osm.kind == "water") & osm.geometry.representative_point().within(tin)]
+        mining = pd.concat([osm[osm.kind == "quarry"], water])
+        caves = osm[osm.kind == "cave"]
+        near_cave = []
+        if len(caves):
+            cave_zone = caves.geometry.buffer(2000).union_all()
+            near_cave = osm[osm.kind.isin(["cliff", "bare_rock", "peak"]) & osm.geometry.intersects(cave_zone)].geometry
+        karst = pd.concat([caves.geometry, gpd.GeoSeries(near_cave, crs=METRIC_CRS)]).buffer(KARST_BUFFER_M)
+        for kind, name, shapes in (
+            ("ex_mining", "Old mining land, Perak (OSM quarries and tin-belt ponds)", mining.geometry),
+            ("karst", "Limestone, Perak (OSM caves, cliffs and peaks near caves)", karst),
+        ):
+            if len(shapes):
+                area = gpd.GeoSeries([shapes.union_all()], crs=METRIC_CRS).to_crs(WGS84).iloc[0]
+                rows.append(gpd.GeoDataFrame([{"kind": kind, "name": name, "source": "OpenStreetMap",
+                                               "geometry": area}], geometry="geometry", crs=WGS84))
+        log(f"geology from OSM: {len(mining):,} mining features, {len(caves):,} caves, {len(near_cave):,} karst features")
+    return gpd.GeoDataFrame(pd.concat(rows, ignore_index=True), geometry="geometry", crs=WGS84)
+
+
+def enrich(segs, agencies, areas, districts):
     cls = [classify(r, h) for r, h in zip(segs.ref, segs.osm_highway)]
     segs["road_class"] = [c.road_class for c in cls]
     segs["federal_category"] = [c.federal_category for c in cls]
     segs["jurisdiction_source"] = [c.source for c in cls]
 
-    # Council containing each municipal segment (pilots only have council polygons).
+    # Council containing each municipal segment (council areas from council_areas()).
     # agencies["type"], not agencies.type: on a GeoDataFrame, .type is the geometry type.
     pbts = agencies[(agencies["type"] == "PBT") & agencies.geometry.notna()][["key", "geometry"]].to_crs(METRIC_CRS)
     mid = segs.geometry.interpolate(0.5, normalized=True)
@@ -263,13 +325,24 @@ def enrich(segs, agencies, areas):
         maintainers.append(ids[r.maintainer])
     segs["owner_agency_id"], segs["maintainer_agency_id"] = owners, maintainers
 
-    adt = segs.road_class.map(lambda c: CLASS_ADT[c][0])
-    segs["adt"], segs["heavy_pct"] = adt, segs.road_class.map(lambda c: CLASS_ADT[c][1])
-    segs["adt_source"] = "CLASS_DEFAULT"
+    # Traffic volume: no census counts (no RTVM), so an estimate on the ATJ 8/86 bands from the OSM
+    # road type, lanes and whether the road is urban (services/traffic.py).
+    places = gpd.read_parquet(RAW / "places.parquet").to_crs(METRIC_CRS)
+    urban = pd.Series(False, index=segs.index)
+    if len(places):
+        near = shapely.STRtree(places.geometry.values).query(mid.values, predicate="dwithin", distance=URBAN_RADIUS_M)
+        urban.iloc[pd.unique(near[0])] = True
+    mbi = agencies[agencies.key == "PBT:Majlis Bandaraya Ipoh"].to_crs(METRIC_CRS)
+    if len(mbi):
+        urban |= mid.within(mbi.geometry.iloc[0])
+    segs["adt"] = [estimate_adt(h, c, None if pd.isna(n) else int(n), bool(u))
+                   for h, c, n, u in zip(segs.osm_highway, segs.road_class, segs.lanes, urban)]
+    segs["heavy_pct"] = segs.road_class.map(HEAVY_PCT)
+    segs["adt_source"] = ADT_SOURCE
 
-    geo = gpd.read_file(DATA / "geology.geojson").to_crs(METRIC_CRS)
+    geo = geology_areas(districts)
     for kind in ("karst", "ex_mining"):
-        polys = geo[geo.kind == kind].geometry.union_all()
+        polys = geo[geo.kind == kind].to_crs(METRIC_CRS).geometry.union_all()
         segs[kind] = segs.intersects(polys)
 
     # Criticality (T1.6): road class plus hospitals, schools and fire stations within 1 km.
@@ -281,18 +354,15 @@ def enrich(segs, agencies, areas):
     segs["criticality"] = (0.5 * segs.road_class.map(CLASS_CRITICALITY).values
                            + 0.5 * (score.values / 10).clip(max=1)).round(3)
 
-    # Tree cover (T1.6), pilots only: share of a 30 m buffer covered by trees and woods.
+    # Tree cover (T1.6), every Perak road: share of a 30 m buffer covered by trees and woods.
     # Intersect each buffer only with nearby canopy shapes (a spatial index), not one huge union:
     # overlapping trees may double-count a little, so the share is capped at 1.
     trees = gpd.read_parquet(RAW / "trees.parquet").to_crs(METRIC_CRS)
     canopy = shapely.make_valid(trees.geometry.where(trees.kind == "wood", trees.geometry.buffer(5)).values)
-    pilot = segs.pilot.notna().values
-    buf = shapely.buffer(segs.geometry.values[pilot], 30)
+    buf = shapely.buffer(segs.geometry.values, 30)
     pairs = shapely.STRtree(canopy).query(buf, predicate="intersects")
     covered = pd.Series(shapely.area(shapely.intersection(buf[pairs[0]], canopy[pairs[1]]))).groupby(pairs[0]).sum()
-    share = (covered.reindex(range(len(buf)), fill_value=0).values / shapely.area(buf)).clip(max=1).round(3)
-    segs["tree_cover"] = None
-    segs.loc[pilot, "tree_cover"] = share
+    segs["tree_cover"] = (covered.reindex(range(len(buf)), fill_value=0).values / shapely.area(buf)).clip(max=1).round(3)
 
     wgs = segs.to_crs(WGS84)
     m = mid.to_crs(WGS84)  # midpoint taken in metres, then expressed in degrees
@@ -323,26 +393,111 @@ def copy_rows(cur, table: str, columns: list[str], rows) -> None:
             cp.write_row([clean(v) for v in r])
 
 
-def load(states, districts, agencies, segs, geo, force: bool) -> None:
+SNAP_SQL = """
+    update {table} t set segment_id = (
+        select s.id from road_segments s
+        where ST_DWithin(s.geom::geography, t.geom::geography, {radius})
+        order by s.geom <-> t.geom limit 1)
+    where {where}"""
+
+
+def clear_old(cur) -> dict:
+    """Delete the demo and derived rows and unlink the real ones from the old segments, without
+    TRUNCATE ... CASCADE (which would also empty news_items and report_analyses)."""
+    before = {
+        "real_incidents": cur.execute("select count(*) from incidents where not is_synthetic").fetchone()[0],
+        "real_accidents": cur.execute("select count(*) from accidents where not is_synthetic").fetchone()[0],
+    }
+    synthetic = "(select id from incidents where is_synthetic)"
+    for sql in (
+        # derived from the old network: rebuilt by the nightly model, jobs and people
+        "delete from predictions", "delete from traffic_snapshots", "delete from ai_explanations",
+        "delete from real_events", "delete from ranking_feedback", "delete from jurisdiction_overrides",
+        # demo hazards and accidents
+        f"update incidents set duplicate_of = null where duplicate_of in {synthetic}",
+        f"update news_items set incident_id = null where incident_id in {synthetic}",
+        f"update report_analyses set incident_id = null where incident_id in {synthetic}",
+        f"delete from incident_events where incident_id in {synthetic}",
+        "delete from incidents where is_synthetic",
+        "update news_items set accident_id = null where accident_id in (select id from accidents where is_synthetic)",
+        "delete from accidents where is_synthetic",
+        # real records stay, unlinked until they are snapped to the new network
+        "update incidents set segment_id = null",
+        "update accidents set segment_id = null",
+        "delete from road_segments",
+        "delete from zones",
+    ):
+        cur.execute(sql)
+    return before
+
+
+def upsert_admin_areas(cur, districts, agencies) -> None:
+    """Agencies and districts keep stable ids (uuid5 of their keys), so they are upserted: the
+    agency_id/district_id stored on accounts stay valid. Rows outside Perak are deleted."""
+    cur.executemany("""
+        insert into agencies (id, type, name, state_code, parent_id, contact, geom)
+        values (%s, %s, %s, %s, %s, %s, ST_GeomFromEWKT(%s))
+        on conflict (id) do update set type = excluded.type, name = excluded.name, state_code = excluded.state_code,
+            parent_id = excluded.parent_id, contact = coalesce(agencies.contact, excluded.contact), geom = excluded.geom""",
+        [(a.id, a.type, a.name, clean(a.state_code), clean(a.parent_id),
+          None if a.contact is None or isinstance(a.contact, float) else psycopg.types.json.Jsonb(a.contact),
+          ewkt(a.geometry)) for a in agencies.itertuples()])
+    jkr = dict(zip(agencies.key, agencies.id))
+    cur.executemany("""
+        insert into districts (id, state_code, name, jkr_district_agency_id, geom)
+        values (%s, %s, %s, %s, ST_GeomFromEWKT(%s))
+        on conflict (id) do update set name = excluded.name, jkr_district_agency_id = excluded.jkr_district_agency_id,
+            geom = excluded.geom""",
+        [(d.id, d.code, d.name, jkr[jkr_district_key(d.code, d.name)], ewkt(d.geometry)) for d in districts.itertuples()])
+    keep_districts, keep_agencies = list(districts.id), list(agencies.id)
+    cur.execute("delete from weather_forecasts where district_id is not null and not (district_id = any(%s::uuid[]))",
+                (keep_districts,))
+    cur.execute("delete from districts where not (id = any(%s::uuid[]))", (keep_districts,))
+    cur.execute("update incidents set assigned_agency_id = null where not (assigned_agency_id = any(%s::uuid[]))",
+                (keep_agencies,))
+    cur.execute("update agencies set parent_id = null where not (id = any(%s::uuid[]))", (keep_agencies,))
+    cur.execute("delete from agencies where not (id = any(%s::uuid[]))", (keep_agencies,))
+
+
+def resnap_real(cur) -> dict:
+    """Snap the real incidents (app reports within 50 m, news within 200 m) and news accidents
+    (200 m) to the new network. Those that land on no Perak road are deleted."""
+    cur.execute(SNAP_SQL.format(table="incidents", radius=50, where="t.source <> 'NEWS'"))
+    cur.execute(SNAP_SQL.format(table="incidents", radius=200, where="t.source = 'NEWS'"))
+    cur.execute(SNAP_SQL.format(table="accidents", radius=200, where="t.geom is not null"))
+    gone = "(select id from incidents where segment_id is null)"
+    dropped_incidents = cur.execute("select count(*) from incidents where segment_id is null").fetchone()[0]
+    for sql in (
+        f"update incidents set duplicate_of = null where duplicate_of in {gone}",
+        f"update news_items set incident_id = null where incident_id in {gone}",
+        f"update report_analyses set incident_id = null where incident_id in {gone}",
+        f"delete from incident_events where incident_id in {gone}",
+        "delete from incidents where segment_id is null",
+    ):
+        cur.execute(sql)
+    dropped_accidents = cur.execute("select count(*) from accidents where segment_id is null").fetchone()[0]
+    cur.execute("update news_items set accident_id = null where accident_id in "
+                "(select id from accidents where segment_id is null)")
+    cur.execute("delete from accidents where segment_id is null")
+    return {
+        "kept_incidents": cur.execute("select count(*) from incidents").fetchone()[0],
+        "dropped_incidents": dropped_incidents,
+        "kept_accidents": cur.execute("select count(*) from accidents").fetchone()[0],
+        "dropped_accidents": dropped_accidents,
+    }
+
+
+def load(states, districts, agencies, segs, geo) -> None:
     with psycopg.connect(sync_dsn(), prepare_threshold=None, autocommit=False) as conn, conn.cursor() as cur:
-        real = cur.execute("select count(*) from incidents where not is_synthetic").fetchone()[0]
-        if real and not force:
-            raise SystemExit(f"{real} real incidents exist; reloading would delete them. Use --force.")
-        cur.execute("truncate road_segments, districts, agencies, zones restart identity cascade")
+        before = clear_old(cur)
+        log(f"cleared demo and derived rows; real records before: {before}")
         for s in states.itertuples():
             cur.execute("update states set geom = ST_Multi(ST_GeomFromEWKT(%s)) where code = %s", (ewkt(s.geometry), s.code))
-
-        copy_rows(cur, "agencies", ["id", "type", "name", "state_code", "parent_id", "contact", "contract_valid_to",
-                                     "last_verified", "geom"],
-                  ((a.id, a.type, a.name, a.state_code, a.parent_id,
-                    None if a.contact is None or (isinstance(a.contact, float)) else psycopg.types.json.Jsonb(a.contact),
-                    a.contract_valid_to, None, ewkt(a.geometry)) for a in agencies.itertuples()))
-        jkr = dict(zip(agencies.key, agencies.id))
-        copy_rows(cur, "districts", ["id", "state_code", "name", "jkr_district_agency_id", "geom"],
-                  ((d.id, d.code, d.name, jkr[jkr_district_key(d.code, d.name)], ewkt(d.geometry))
-                   for d in districts.itertuples()))
+        upsert_admin_areas(cur, districts, agencies)
+        cur.execute("delete from weather_warnings where geom is null or not ST_Intersects(geom, "
+                    "(select geom from states where code = %s))", (PERAK,))
         copy_rows(cur, "zones", ["type", "name", "state_code", "geom"],
-                  ((g.kind.upper(), g.name, None, ewkt(g.geometry)) for g in geo.itertuples()))
+                  ((g.kind.upper(), g.name, PERAK, ewkt(g.geometry)) for g in geo.itertuples()))
         cols = ["osm_way_ids", "name", "ref", "road_class", "federal_category", "osm_highway", "surface", "lanes",
                 "state_code", "district_id", "owner_agency_id", "maintainer_agency_id", "jurisdiction_source",
                 "length_m", "adt", "heavy_pct", "adt_source", "karst", "ex_mining", "tree_cover", "criticality",
@@ -355,6 +510,7 @@ def load(states, districts, agencies, segs, geo, force: bool) -> None:
              None if s.tree_cover is None or pd.isna(s.tree_cover) else float(s.tree_cover), float(s.criticality),
              s.cell_id, s.pilot if isinstance(s.pilot, str) else None, f"SRID=4326;{s.geometry.wkt}")
             for s in segs.itertuples()))
+        log(f"real records after re-snapping: {resnap_real(cur)}")
         conn.commit()
         log("committed; refreshing segment_components")
         cur.execute("refresh materialized view segment_components")
@@ -367,7 +523,6 @@ def load(states, districts, agencies, segs, geo, force: bool) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true", help="build everything but don't write to the database")
-    ap.add_argument("--force", action="store_true")
     ap.add_argument("--use-cache", action="store_true", help="reuse data/raw/segments.parquet from the last build")
     args = ap.parse_args()
 
@@ -382,23 +537,25 @@ def main() -> None:
     agencies = build_agencies(states, districts, councils, operators)
     log(f"agencies {len(agencies)}")
     if not args.use_cache:
-        segs = enrich(segs, agencies, areas)
+        segs = enrich(segs, agencies, areas, districts)
         segs.to_parquet(cached)
 
     print(segs.road_class.value_counts().to_string())
-    print("pilot municipal owners:", Counter(
+    print("municipal owners:", Counter(
         agencies.set_index("id").name.reindex(segs[segs.road_class == "MUNICIPAL"].owner_agency_id)).most_common(6))
     print("karst segments:", int(segs.karst.sum()), " ex-mining:", int(segs.ex_mining.sum()))
-    print("pilot segments:", segs.pilot.value_counts().to_dict())
+    print("focus area:", segs.pilot.value_counts().to_dict())
+    print("traffic estimate by class (median ADT):", segs.groupby("road_class").adt.median().to_dict())
+    print(f"total {len(segs):,} segments, {segs.length_m.sum() / 1000:,.0f} km")
     utp = segs[segs.pilot == "UTP"]
     print("UTP area by class:", utp.road_class.value_counts().to_dict())
     print("UTP area municipal owners:", Counter(
         agencies.set_index("id").name.reindex(utp[utp.road_class == "MUNICIPAL"].owner_agency_id)).most_common(4))
-    geo = gpd.read_file(DATA / "geology.geojson")
+    geo = geology_areas(districts)
     if args.dry_run:
         log("dry run: wrote data/raw/segments.parquet, database untouched")
         return
-    load(states, districts, agencies, segs, geo, args.force)
+    load(states, districts, agencies, segs, geo)
 
 
 if __name__ == "__main__":

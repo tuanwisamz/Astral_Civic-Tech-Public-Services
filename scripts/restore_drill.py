@@ -12,6 +12,7 @@ Exits 1 if any count differs or the restore fails.
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -21,7 +22,7 @@ from backup_db import backup_dir
 
 IMAGE = "postgis/postgis:17-3.5"
 NAME = "astral-restore-drill"
-PORT = 54323
+PORT = int(os.environ.get("ASTRAL_DRILL_PORT", "54323"))  # Windows may reserve this range after a reboot
 DB = "astral"  # made from template0: the image puts PostGIS in `public` in every other template
 # Supabase keeps PostGIS and friends in the `extensions` schema, so the dump refers to
 # extensions.geometry. Recreate that layout before restoring.

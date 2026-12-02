@@ -118,6 +118,8 @@ export interface PredictionProps {
   top_factors: Factor[]
   trained_on_demo_data: boolean
   model_version: string
+  /** Rule-based mode: probability is the road's percentile across Perak, not a chance. */
+  relative?: boolean
 }
 
 export interface WarningProps {
@@ -253,7 +255,7 @@ export interface SegmentAnalysis {
   }
   weather: { rain_7d: number | null; rain_30d: number | null; forecast_7d: number | null } | null
   safety: { deaths_3y: number; injuries_3y: number; sources: { type: string; url: string | null }[] }
-  predictions: { hazard_type: HazardType; horizon_days: number; probability: number; risk_level: RiskLevel; top_factors: Factor[] }[]
+  predictions: { hazard_type: HazardType; horizon_days: number; probability: number; risk_level: RiskLevel; top_factors: Factor[]; relative?: boolean }[]
   priority: { score: number; rank_in_district: number; components: PriorityItem['components']; recommended_action: string | null; refer_to: string[] } | null
   geology: { karst: boolean; ex_mining: boolean; tree_cover: number | null }
 }
@@ -326,8 +328,12 @@ export interface ModelMetrics {
   brier?: number
   baseline_pr_auc?: number | null
   baseline_brier?: number | null
-  chosen?: 'model' | 'baseline'
+  chosen?: 'model' | 'baseline' | 'rules'
   selected_on?: string
+  /** 'relative': too few real reports to train; rule-based percentile risk (models.py). */
+  mode?: 'relative'
+  real_reports_365d?: number
+  min_to_train?: number
   split?: { train_from: string; train_to: string; valid_from: string; valid_to: string; test_from: string; test_to: string; gap_days: number }
   valid?: { model: Metric | null; baseline: Metric | null }
   test_by_horizon?: Record<string, Partial<Metric> & { base_rate: number | null; top10_capture: number | null }>

@@ -244,7 +244,9 @@ function Analysis({ id }: { id: number }) {
             {a.predictions.filter((x) => x.horizon_days === 30).map((x) => (
               <li key={x.hazard_type} className="grid gap-1 px-4 py-3 sm:grid-cols-[12rem_8rem_1fr] sm:items-baseline">
                 <HazardLabel type={x.hazard_type} />
-                <span className="font-semibold tabular">{Math.round(x.probability * 100)}%, {t(`risk.${x.risk_level}`).toLowerCase()}</span>
+                <span className="font-semibold tabular">
+                  {x.relative ? t('risk.relativeValue', { pct: Math.round(x.probability * 100) }) : `${Math.round(x.probability * 100)}%`}, {t(`risk.${x.risk_level}`).toLowerCase()}
+                </span>
                 <span className="text-sm text-road">{x.top_factors.slice(0, 3).map((f) => factorLabel(f, t)).join('; ')}</span>
               </li>
             ))}

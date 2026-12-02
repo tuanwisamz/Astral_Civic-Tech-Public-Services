@@ -21,16 +21,12 @@ WGS84 = "EPSG:4326"
 # Rough Peninsular Malaysia box; the state polygons make the exact cut.
 PENINSULA_BBOX = (99.5, 1.15, 104.65, 6.75)
 
-# Pilot areas get every road class (spec §4). Boxes are generous; build_network clips them to
-# the exact areas: a 15 km circle around UTP (the focus area, plan A2), and the Kinta and KL
-# district polygons.
+# The project covers Perak only (the competition is Perak-based). Every public road in Perak is
+# loaded; the box is generous and build_network clips to the Perak state polygon. The UTP circle
+# stays as the focus area (plan A2): segments in it are tagged pilot = 'UTP', the rest 'PERAK'.
+PERAK_BBOX = (100.05, 3.62, 101.80, 5.98)
 UTP = (100.9704, 4.3826)  # Universiti Teknologi PETRONAS, Seri Iskandar (lon, lat)
 UTP_RADIUS_M = 15_000
-PILOT_BBOXES = {
-    "UTP": (100.835, 4.247, 101.105, 4.518),
-    "Kinta": (100.95, 4.35, 101.30, 4.85),
-    "Kuala Lumpur": (101.58, 3.02, 101.77, 3.25),
-}
 
 ROAD_HIGHWAYS = {
     "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
@@ -44,8 +40,8 @@ def in_box(lon: float, lat: float, box: tuple[float, float, float, float]) -> bo
     return box[0] <= lon <= box[2] and box[1] <= lat <= box[3]
 
 
-def in_pilot(lon: float, lat: float) -> bool:
-    return any(in_box(lon, lat, b) for b in PILOT_BBOXES.values())
+def in_perak(lon: float, lat: float) -> bool:
+    return in_box(lon, lat, PERAK_BBOX)
 
 
 def sync_dsn() -> str:

@@ -1,6 +1,7 @@
 # Smart Analysis Road
 
-Decision support for JKR: which road to fix first, and which agency owns it.
+Decision support for JKR in Perak: which road to fix first, and which agency owns it. Perak only,
+on real data (no demo data).
 
 | Folder | What |
 |---|---|
@@ -48,16 +49,18 @@ Registering always creates a public reporter; an admin grants staff roles on the
 ## Load data
 
 Run from the repo root, in this order, the first time a database is set up. Install
-`scripts/requirements.txt` and `server/requirements-ml.txt` first.
+`scripts/requirements.txt` and `server/requirements-ml.txt` first. Take a backup before
+rebuilding a live database (`backup_db.py`, below).
 
 ```powershell
-.venv\Scripts\python scripts\extract_osm.py          # Geofabrik extract → data/raw/*.parquet
-.venv\Scripts\python scripts\build_network.py        # states, districts, agencies, road segments
-.venv\Scripts\python scripts\backfill_weather.py     # 12 months of rain and wind for the pilots
+.venv\Scripts\python scripts\extract_osm.py          # Geofabrik extract → Perak roads, towns, geology
+.venv\Scripts\python scripts\build_network.py        # Perak districts, councils, road segments (keeps real records)
+.venv\Scripts\python scripts\backfill_weather.py     # 12 months of rain and wind for every Perak cell
 cd server
-..\.venv\Scripts\python -m app.ml.synthetic           # demo incidents, labelled DEMO DATA
-..\.venv\Scripts\python -m app.ml.models              # train, predict, refresh priority
+..\.venv\Scripts\python -m app.ml.models              # predict (rule-based until enough real reports), refresh priority
 ```
+
+There is no demo data: `app.ml.synthetic` is retired and refuses to run without `--allow-demo`.
 
 After that the jobs keep it current. GitHub Actions runs them on a schedule straight against
 Supabase (`.github/workflows/cron-jobs.yml`, `ml-nightly.yml` at 02:00 MYT), and
@@ -65,11 +68,11 @@ Supabase (`.github/workflows/cron-jobs.yml`, `ml-nightly.yml` at 02:00 MYT), and
 `.venv\Scripts\python scripts\run_job.py weather` (or warnings, forecast, flood, news, traffic,
 priority, cleanup).
 
-Real-world check for the model. Run these locally, once a day, until the news backfill says
-nothing is left. Each run stays inside the free Gemini and Open-Meteo quotas.
+Real Perak hazards and crashes from past news. Run these locally, once a day, until the news
+backfill says nothing is left. Each run stays inside the free Gemini and Open-Meteo quotas.
 
 ```powershell
-.venv\Scripts\python scripts\backfill_news.py --max-calls 200          # real hazards from 12 months of news
+.venv\Scripts\python scripts\backfill_news.py --max-calls 200          # 12 months of hazards, 36 of crashes
 .venv\Scripts\python scripts\backfill_weather.py --cells-from-events   # weather where they happened
 cd server; ..\.venv\Scripts\python -m app.ml.models --dry-run          # train and evaluate, write nothing
 ```
@@ -78,8 +81,8 @@ Ownership check sample (spec §10): `.venv\Scripts\python scripts\sample_jurisdi
 writes 50 roads to `data/raw/`. Check each one against an official source, then record it in the
 app with **Confirm owner** or **Correct owner**.
 
-Weight sensitivity (read-only): `.venv\Scripts\python scripts\priority_sensitivity.py` ranks each pilot
-area with each weight at ×0.5 to ×1.5 and writes `data/raw/priority_sensitivity_<date>.csv`. The
+Weight sensitivity (read-only): `.venv\Scripts\python scripts\priority_sensitivity.py` ranks the UTP
+area, Kinta and Larut, Matang dan Selama with each weight at ×0.5 to ×1.5 and writes `data/raw/priority_sensitivity_<date>.csv`. The
 latest result is in `docs/architechture.md` §11.1.
 
 User testing: follow `docs/user-testing.md`. Results show on the Admin page under **Ranking
@@ -104,15 +107,20 @@ cd Client\astral; npm run lint; npm run build
 
 ## Status
 
-Every P0 and P1 feature is built and runs on Supabase: road ownership for the Peninsula, live
+Every P0 and P1 feature is built and runs on Supabase: road ownership for every road in Perak, live
 priority ranking, public reporting with photo checks, zones, road analysis, the prediction
 model, the ingestion jobs, the AI summary and assistant, Bahasa Melayu and the onboarding tour.
-Incidents are demo data, labelled DEMO DATA, until real reports arrive.
+Everything shown is real or marked as estimated: there is no demo data. Hazards come from app
+reports and Perak news; crashes from news (and police CSVs when imported); traffic volume is an
+estimate on JKR's ATJ 8/86 bands until RTVM counts are imported. Predictions are rule-based
+(a road's risk relative to the rest of Perak) until 30 real reports of a hazard exist.
 
-The model is chosen on a validation period, scored once on an untouched test period (30-day gaps
-between them), and checked against real hazards from past news. Every road owner is
-**Provisional** until an officer checks it against an official source. The weights are stable
-under ±50% changes (§11.1), officers can vote on each road's priority, and deadlines that no agency
+Predictions are checked against real hazards from past news. Once a hazard has enough real
+reports, a trained model is chosen on a validation period and scored once on an untouched test
+period (30-day gaps between them). Every road owner is
+**Provisional** until an officer checks it against an official source. Where real reports exist
+(UTP, Kinta) the top 10 holds under ±50% weight changes; where none exist yet (Taiping) it moves
+(§11.1). Officers can vote on each road's priority, and deadlines that no agency
 has confirmed are marked "(assumed)".
 
 Operations:
@@ -123,7 +131,9 @@ Operations:
 - Tests prove production refuses the developer sign-in shortcut.
 
 Still to do, and needing people rather than code (live counts on 2 Dec 2026):
-- **News backfill:** 0 real hazards so far. Run `backfill_news.py` daily until it reports nothing left.
-- **Ownership checks:** 0 of the 50 sample roads checked. Record each one with **Confirm owner** or **Correct owner**.
+- **News backfill:** 3 real Perak hazards and 26 crashes so far; 877 news items still to read. Run
+  `backfill_news.py` daily until it reports nothing left.
+- **Ownership checks:** 0 of the 50 Perak sample roads checked
+  (`data/raw/jurisdiction_sample_20261202.csv`). Record each one with **Confirm owner** or **Correct owner**.
 - **User testing:** no session yet (0 votes, 0 timed reports). Follow `docs/user-testing.md`.
 - After each push, redeploy the API (Render) and the site (Netlify), so the live site runs the same code.

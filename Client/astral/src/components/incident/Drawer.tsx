@@ -243,11 +243,14 @@ function PredictionDetail({ p }: { p: PredictionProps }) {
       </div>
       <p className="mt-4 font-condensed text-lg font-semibold">{p.name ?? t('common.unnamedRoad')}</p>
       <dl className="mt-2">
-        <Row label={t('drawer.probability', { count: p.horizon_days })}>
-          <span className="font-semibold tabular">{Math.round(p.probability * 100)}%</span>, {t(`risk.${p.risk_level}`).toLowerCase()}
+        <Row label={p.relative ? t('drawer.relativeRisk') : t('drawer.probability', { count: p.horizon_days })}>
+          <span className="font-semibold tabular">
+            {p.relative ? t('risk.relativeValue', { pct: Math.round(p.probability * 100) }) : `${Math.round(p.probability * 100)}%`}
+          </span>, {t(`risk.${p.risk_level}`).toLowerCase()}
         </Row>
       </dl>
       <h3 className="mt-6 mb-2 font-semibold">{t('drawer.topFactors')}</h3>
+      {p.top_factors.length === 0 && <p className="text-sm text-road">{t('drawer.noFactors')}</p>}
       <ul className="list-disc space-y-1 pl-5 text-sm">
         {p.top_factors.map((f) => <li key={f.feature}>{factorLabel(f, t)}</li>)}
       </ul>

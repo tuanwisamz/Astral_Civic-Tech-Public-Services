@@ -34,7 +34,7 @@
     "label": "Skop",
     "state": "Negeri",
     "district": "Daerah",
-    "all": "Semenanjung Malaysia",
+    "all": "Perak",
     "allDistricts": "Semua daerah"
   },
   "auth": {
@@ -127,7 +127,7 @@
   },
   "dashboard": {
     "title": "Baiki dahulu",
-    "scopeAll": "Seluruh Semenanjung Malaysia",
+    "scopeAll": "Seluruh Perak",
     "scopeIn": "Di {{place}}",
     "keyFigures": "Angka utama",
     "openIncidents": "insiden terbuka",
@@ -256,7 +256,9 @@
     "address": "Alamat",
     "landmark": "Mercu tanda",
     "gps": "GPS semasa bergambar",
-    "capturedAt": "Gambar diambil"
+    "capturedAt": "Gambar diambil",
+    "relativeRisk": "Risiko berbanding jalan di Perak",
+    "noFactors": "Risiko rendah: tiada faktor yang menonjol."
   },
   "roadClass": {
     "FEDERAL": "Jalan persekutuan",
@@ -269,7 +271,8 @@
     "LOW": "Risiko rendah",
     "MEDIUM": "Risiko sederhana",
     "HIGH": "Risiko tinggi",
-    "VERY_HIGH": "Risiko sangat tinggi"
+    "VERY_HIGH": "Risiko sangat tinggi",
+    "relativeValue": "Lebih berisiko daripada {{pct}}% jalan di Perak"
   },
   "factor": {
     "generic": "{{name}}: {{value}}",
@@ -452,7 +455,15 @@
       "unknown": "Tidak direkod"
     },
     "usabilityNote": "Foto yang diambil semula dikira sebagai cubaan baharu. Merah: kurang daripada 80% bawah sasaran.",
-    "language": "Bahasa"
+    "language": "Bahasa",
+    "relativeMode": "Berasaskan peraturan: hanya {{count}} laporan sebenar di Perak dalam setahun lalu, kurang daripada {{min}} yang diperlukan untuk melatih model. Risiko ialah kedudukan jalan di seluruh Perak, bukan kebarangkalian.",
+    "importTitle": "Import rekod sebenar",
+    "importBody": "Muatkan rekod rasmi sebagai fail CSV. Setiap baris dipadankan dengan jalan Perak yang terdekat; baris yang tidak sepadan disenaraikan.",
+    "importAccidents": "Kemalangan jalan raya (rekod polis atau MIROS)",
+    "importRtvm": "Kiraan trafik (stesen bancian RTVM)",
+    "importColumns": "Lajur: {{columns}}",
+    "importRun": "Import",
+    "importDone": "{{rows}} baris dibaca, {{imported}} diimport, {{unmatched}} tidak sepadan."
   },
   "errorPage": {
     "notFoundTitle": "Halaman ini tidak wujud",
@@ -515,7 +526,7 @@
     "another": "Laporkan bahaya lain",
     "errors": {
       "NOT_ON_ROAD": "Titik itu lebih 50 m dari jalan dalam peta. Alihkan pin ke atas jalan.",
-      "OUTSIDE_COVERAGE": "Titik itu di luar Semenanjung Malaysia, kawasan yang diliputi perkhidmatan ini.",
+      "OUTSIDE_COVERAGE": "Titik itu di luar Perak, kawasan yang diliputi perkhidmatan ini.",
       "PIN_TOO_FAR": "Pin berada {{distance_m}} m dari tempat anda mengambil gambar. Pastikan dalam lingkungan {{max_m}} m.",
       "GPS_TOO_COARSE": "Lokasi anda hanya tepat hingga {{accuracy_m}} m. Pergi ke kawasan terbuka dan ambil gambar semula.",
       "CAPTURE_EXPIRED": "Gambar ini telah tamat tempoh atau sudah disemak. Ambil gambar semula."
@@ -607,7 +618,7 @@
     "traffic": "Trafik",
     "adt": "kenderaan sehari (ADT)",
     "heavy": "kenderaan berat",
-    "adtEstimated": "Dianggarkan daripada jenis jalan: tiada stesen bancian JKR di jalan ini.",
+    "adtEstimated": "Anggaran: julat trafik piawaian reka bentuk JKR (ATJ 8/86) mengikut jenis jalan, bilangan lorong dan sama ada di bandar. Bukan kiraan bancian.",
     "adtSource": "Sumber: {{source}}",
     "congestionChart": "Kelajuan purata berbanding kelajuan aliran bebas, 30 hari lepas",
     "speedRatio": "Kelajuan berbanding aliran bebas",
@@ -677,7 +688,7 @@
     "PBT": "Pihak Berkuasa Tempatan: majlis tempatan, seperti Majlis Bandaraya Ipoh."
   },
   "landing": {
-    "tagline": "Bahaya jalan dan keutamaan pembaikan untuk Semenanjung Malaysia",
+    "tagline": "Bahaya jalan dan keutamaan pembaikan untuk Perak",
     "title": "Setiap jalan ada pemiliknya.",
     "body": "Laporkan bahaya, lihat lokasinya di peta, dan ketahui agensi yang bertanggungjawab membaikinya.",
     "hazardsLabel": "Bahaya yang boleh dilaporkan",
@@ -686,7 +697,7 @@
       "FALLEN_TREE": "Pokok atau dahan besar yang menghalang jalan.",
       "SINKHOLE": "Tanah mendap di bawah atau di tepi jalan."
     },
-    "coverage": "Meliputi jalan persekutuan, negeri, perbandaran dan lebuh raya di Semenanjung Malaysia.",
+    "coverage": "Meliputi jalan persekutuan, negeri, majlis dan lebuh raya di seluruh Perak.",
     "choose": "Apa yang anda mahu lakukan?",
     "report": {
       "title": "Nampak bahaya di jalan?",

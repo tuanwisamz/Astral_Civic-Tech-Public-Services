@@ -1,4 +1,4 @@
-"""Draw the spec §10 ownership sample: 50 road segments, spread across road classes, to check by
+"""Draw the spec §10 ownership sample: 50 Perak road segments, spread across road classes, to check by
 hand against authoritative sources (JKR road register, state road lists, council boundaries).
 
     .venv\\Scripts\\python scripts\\sample_jurisdiction_check.py [--n 50] [--seed 1]
@@ -18,12 +18,15 @@ import common  # noqa: F401  (puts server/ on the path)
 from app.core import db
 
 MIN_PER_CLASS = 5
+# Roads with no route number and an unclear type are the likeliest to have the wrong owner.
+CLASS_FLOOR = {"UNKNOWN": 10}
 UNCHECKED = "not exists (select 1 from jurisdiction_overrides jo where jo.segment_id = s.id)"
 
 
 def allocate(counts: dict[str, int], n: int) -> dict[str, int]:
-    """Share n across classes by size, at least MIN_PER_CLASS each (or all of a small class)."""
-    take = {c: min(k, MIN_PER_CLASS) for c, k in counts.items()}
+    """Share n across classes by size, at least MIN_PER_CLASS each (CLASS_FLOOR for UNKNOWN), or all
+    of a small class."""
+    take = {c: min(k, CLASS_FLOOR.get(c, MIN_PER_CLASS)) for c, k in counts.items()}
     left = n - sum(take.values())
     total = sum(counts.values())
     for c, k in sorted(counts.items(), key=lambda kv: -kv[1]):

@@ -1,6 +1,6 @@
 # About Smart Analysis Road
 
-**Smart Analysis Road helps road authorities in Peninsular Malaysia decide which road to fix first, and shows who is responsible for fixing it.**
+**Smart Analysis Road helps road authorities in Perak decide which road to fix first, and shows who is responsible for fixing it.**
 
 It's a web app for JKR (Jabatan Kerja Raya) officers, built for a hackathon. It joins up public hazard reports, news, weather, traffic and road ownership in one place, and uses them to rank roads by repair priority with a score anyone can inspect. The focus area is around UTP, Seri Iskandar, Perak.
 
@@ -17,7 +17,7 @@ It's a web app for JKR (Jabatan Kerja Raya) officers, built for a hackathon. It 
 | Purpose | What the system gives |
 |---|---|
 | **Primary: which road first** | A ranked list of road segments with a transparent priority score and a recommended action for each |
-| **Primary: who owns this road** | The owner and maintainer of every road segment in Peninsular Malaysia, so each problem goes straight to the right office |
+| **Primary: who owns this road** | The owner and maintainer of every road segment in Perak, so each problem goes straight to the right office |
 | **The main face: hazards** | A live map of potholes, fallen trees and sinkholes, and a prediction of where they're likely in the next 7 or 30 days |
 
 ### How a road is ranked
@@ -37,7 +37,7 @@ Each road gets a score out of 100. Each part is a percentile within the area bei
 Officers can change the weights and see the ranking update instantly ("what-if"). Each road also gets a recommended action, such as "Temporary patch ≤ 24 h, permanent ≤ 3 days" or "Close lane; geotechnical investigation", and the agency it should be referred to.
 
 **Are the weights right?** Two checks test them:
-- **Sensitivity.** We changed each weight by −50% to +50% and ranked every road again. In all 84 rankings, at least 9 of the top 10 roads in each pilot area stayed in the top 10. So no single weight decides the result. These rankings still use demo reports, so we'll rerun the check when real reports arrive.
+- **Sensitivity.** We changed each weight by −50% to +50% and ranked every road again, on real Perak data only (84 rankings). Around UTP and in Kinta, where real reports and crashes exist, the top 10 roads never changed. Around Taiping, with no real reports yet, the order moved when the predicted-risk or nearby-services weight moved. So the weights matter most where data is thinnest, which is where officers' votes and new reports count most.
 - **Officers' judgement.** On each road's analysis page an officer can say whether its priority looks right, and if not, which way it's wrong. The Admin page shows how often officers agree, and which roads they dispute.
 
 **Repair deadlines.** Only the federal deadline (patch in 24 hours, repair in 3 days) comes from a source: the JKR terms. State, council and expressway deadlines are placeholders until each agency confirms them. The app marks these "(assumed)" and says why.
@@ -86,30 +86,33 @@ Anyone can register; registering always creates a public account, and only an ad
 | Database | Supabase Postgres with PostGIS for road geometry and spatial queries |
 | Sign-in | Clerk (email with verification code, or Google), custom pages |
 | AI | Google Gemini: photo classification, news extraction, summaries and the assistant. Every number in an AI answer comes from the database |
-| Prediction | Gradient-boosted trees (scikit-learn) per hazard, calibrated, with SHAP explanations. They're kept only if they beat a rule-based baseline on a validation period. They are then scored once on a later test period that was kept apart, with 30-day gaps between periods. For potholes the model wins: test PR-AUC 0.180 (95% range 0.150–0.214) vs 0.132 for the baseline, and 72% of potholes fall on the riskiest 10% of roads (nightly run, 1 Dec 2026). For sinkholes and fallen trees the baseline is used |
-| Data sources | OpenStreetMap roads and boundaries, Open-Meteo weather, MET Malaysia warnings, data.gov.my flood feed, TomTom live traffic, Malaysian news via Google News |
+| Prediction | Risk rules per hazard on real inputs (rain, forecast wind, traffic estimate, limestone and mining land, tree cover, report history), with the top 3 reasons per road. Shown as a road's risk relative to the rest of Perak until 30 real reports of a hazard exist; then gradient-boosted trees (scikit-learn) are trained, calibrated and kept only if they beat the rules on a validation period, and scored once on a later test period |
+| Data sources | OpenStreetMap roads, boundaries, towns and geology, Open-Meteo weather, MET Malaysia warnings, data.gov.my flood feed, TomTom live traffic, Perak news via Google News |
 
 The whole system runs on free tiers and open data, at **RM0 a month**.
 
-**Road ownership** comes from rules: route numbers (FT for federal, a state letter for state roads, E for expressways), boundaries and council areas. They cover 92,899 road segments, about 38,000 km. The loaded network includes every federal and state road in the Peninsula, plus every road in three detailed areas: within 15 km of UTP Seri Iskandar (the focus area), Kinta, and Kuala Lumpur.
+**Road ownership** comes from rules: route numbers (FT for federal, a state letter for state roads, E for expressways), boundaries and council areas. They cover every public road in Perak: 70,857 road segments, about 20,600 km, in all 12 districts. The focus area is within 15 km of UTP Seri Iskandar. OpenStreetMap has a boundary only for Ipoh City Council, so the other councils' areas are drawn from their districts (and split by the nearest council town where a district has several).
 
 These rules give a best guess, not an official record. So every referral is marked **Provisional** until an officer checks it against an official source (the JKR road register, a state road list, a council boundary map or a site visit) and confirms or corrects it. The Admin page tracks how many roads are checked, how many had the right owner, and which high-priority roads to check next.
 
-## Data: real and demo
+## Data: real, estimated, and nothing invented
 
-The app works like the real thing, but some data is generated for the demo, and the app labels it so.
+The app runs on real Perak data only. There are no demo records. Where real data doesn't exist yet, the app uses a stated estimate and labels it.
 
-| Real | Demo or estimated |
+| Real | Estimated (and labelled) |
 |---|---|
-| Roads, names, route numbers and boundaries (OpenStreetMap) | Almost all hazard reports (about 8,200), generated to follow the real weather and geology, with a planted demo story around UTP |
-| Weather history and forecasts, weather warnings | All accident records (deaths and injuries), as real police data isn't public |
-| Live traffic speeds on top roads | Traffic volumes, estimated from road type until JKR census data is imported |
-| Hazards found in news articles, and reports submitted through the app | The prediction model, trained on the demo reports |
-| | Limestone and mining-land outlines (hand-drawn, approximate) |
+| Roads, names, route numbers, boundaries, towns (OpenStreetMap) | Traffic volume: JKR design-standard bands (ATJ 8/86) from road type, lanes and town distance, until RTVM census counts are imported |
+| Weather history and forecasts, MET Malaysia warnings, flood alerts | Council areas outside Ipoh: drawn from districts, to be confirmed |
+| Live traffic speeds on top roads (TomTom) | Limestone and mining land: hand-drawn Kinta outlines plus OSM caves, cliffs, quarries and tin-belt ponds |
+| Hazards and crashes from Perak news, and reports through the app | Prediction risk: relative to the rest of Perak until 30 real reports of a hazard exist |
+| Police crash records, when imported (Admin → Import real records) | |
 
-Demo records carry a **DEMO DATA** label and can be hidden with one switch. The model card states how much of its training data was demo data. With real reports, the same pipeline retrains itself every night.
+**Why so few hazards on the map at first.** Real hazard records aren't public. The map fills from three real sources:
+- reports through the app;
+- the hourly Perak news job;
+- a backfill of 12 months of Perak news (and 36 months of crashes), which runs daily within the free Gemini quota.
 
-Good scores on demo data only show that the pipeline works. They can't show real-world accuracy. So the model is also checked against **real hazards from 12 months of past Malaysian news**. These are kept out of training and off the map. The model card shows how many of them fell on the roads the model ranked riskiest, compared with chance. The news backfill runs daily within the free Gemini quota, so this result fills in as it completes.
+**How the predictions are checked.** Real hazards from past news test the predictions. Each one is scored with data from before it happened, and the model card shows how many fell on the roads ranked riskiest, compared with chance. This result fills in as the news backfill completes.
 
 ## Testing with users
 
@@ -146,8 +149,8 @@ Details are in `docs/architechture.md` §17.
 - Each source replaces an estimate. The import paths already exist.
 - JKR road register: confirmed owners for every federal and state road.
 - RTVM traffic census: real traffic volumes in place of the road-type estimates. The Admin page imports the CSV.
-- PDRM accident records: real safety scores in place of the demo ones.
-- Real reports from the app and from news: the model retrains nightly on them, and the demo data is switched off.
+- PDRM accident records: imported as CSV (Admin → Import real records), adding to the crashes found in the news.
+- Real reports from the app and from news: once a hazard has 30, the nightly job trains a model on them in place of the rules.
 
 **3. Hand-over to JKR (after the pilot).**
 - JKR's IT unit takes over the code, the GitHub repository and the service accounts.
@@ -156,7 +159,7 @@ Details are in `docs/architechture.md` §17.
 - The agencies table is updated with real contacts and the end dates of maintenance contracts.
 
 **4. Scale to every state.**
-- The Peninsula road network and its owners are already loaded.
+- Perak's road network and its owners are loaded. The same loaders build any other state.
 - Adding a state means four steps: officers for that state, its local council boundaries, its traffic data and an ownership check.
 
 **Cost.**

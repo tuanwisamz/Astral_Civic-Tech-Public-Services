@@ -15,7 +15,7 @@ For the students running a test session. It follows spec §9.4 and answers judge
 **Roles in your team.** One facilitator reads the task cards aloud and doesn't help. One observer runs the stopwatch and takes notes. Ask testers to think aloud.
 
 **Task 1 setup (phones, live site).**
-- Each tester uses their own phone, outside, standing beside a real road in the UTP pilot area (within 15 km of UTP). The app refuses spots more than 50 m from a mapped road.
+- Each tester uses their own phone, outside, standing beside a real road anywhere in Perak (near UTP is easiest). Every public road in Perak is mapped; the app refuses spots outside Perak or more than 50 m from a road.
 - Open the live site over HTTPS. The camera and GPS don't work on plain http.
 - Print a pothole photo for testers to photograph if there is no real pothole nearby. Tell them it's a test.
 - The live site may have the AI photo check off. Then the tester picks the hazard type. That still counts as a success.

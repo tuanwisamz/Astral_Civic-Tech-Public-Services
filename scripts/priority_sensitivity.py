@@ -19,7 +19,14 @@ from app.core import db
 from app.queries import priority as ranking
 from app.services.priority import COMPONENTS, normalise_weights
 
-PILOTS = ("UTP", "KINTA", "KL")
+# Perak areas to test: the UTP focus area and two districts (Kinta around Ipoh, and Larut, Matang
+# dan Selama around Taiping, newly loaded with every road).
+AREAS = {
+    "UTP": "s.pilot = 'UTP'",
+    "KINTA": "s.district_id = (select id from districts where name = 'Kinta')",
+    "LARUT": "s.district_id = (select id from districts where name = 'Larut, Matang dan Selama')",
+}
+PILOTS = tuple(AREAS)
 FACTORS = (0.5, 0.75, 1.25, 1.5)
 STABLE_TOP10 = 8  # "stable" = at least 8 of the top 10 stay in the top 10
 ALL_ROADS = 100_000
@@ -71,7 +78,7 @@ def stable_range(rows: list[dict], pilot: str, name: str) -> str:
 
 
 async def order(session, weights: dict[str, float], pilot: str) -> list[int]:
-    items, _ = await ranking.rank(session, weights, "true", "s.pilot = :pilot", {"pilot": pilot}, limit=ALL_ROADS)
+    items, _ = await ranking.rank(session, weights, "true", AREAS[pilot], {}, limit=ALL_ROADS)
     return [i["segment_id"] for i in items]
 
 

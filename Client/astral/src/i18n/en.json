@@ -34,7 +34,7 @@
     "label": "Scope",
     "state": "State",
     "district": "District",
-    "all": "Peninsular Malaysia",
+    "all": "Perak",
     "allDistricts": "All districts"
   },
   "auth": {
@@ -127,7 +127,7 @@
   },
   "dashboard": {
     "title": "Fix first",
-    "scopeAll": "Across Peninsular Malaysia",
+    "scopeAll": "Across Perak",
     "scopeIn": "In {{place}}",
     "keyFigures": "Key figures",
     "openIncidents": "open incidents",
@@ -256,7 +256,9 @@
     "address": "Address",
     "landmark": "Landmark",
     "gps": "GPS at the photo",
-    "capturedAt": "Photo taken"
+    "capturedAt": "Photo taken",
+    "relativeRisk": "Risk compared with Perak roads",
+    "noFactors": "Low risk: no factor stands out."
   },
   "roadClass": {
     "FEDERAL": "Federal road",
@@ -269,7 +271,8 @@
     "LOW": "Low risk",
     "MEDIUM": "Medium risk",
     "HIGH": "High risk",
-    "VERY_HIGH": "Very high risk"
+    "VERY_HIGH": "Very high risk",
+    "relativeValue": "Riskier than {{pct}}% of Perak roads"
   },
   "factor": {
     "generic": "{{name}}: {{value}}",
@@ -452,7 +455,15 @@
       "unknown": "Not recorded"
     },
     "usabilityNote": "A retaken photo counts as a new attempt. Red: fewer than 80% under the goal.",
-    "language": "Language"
+    "language": "Language",
+    "relativeMode": "Rule-based: only {{count}} real reports in Perak in the last year, fewer than the {{min}} needed to train a model. Risk is a road's rank across Perak, not a probability.",
+    "importTitle": "Import real records",
+    "importBody": "Load official records as CSV files. Each row is matched to the nearest Perak road; rows that don't match are listed.",
+    "importAccidents": "Road crashes (police or MIROS records)",
+    "importRtvm": "Traffic counts (RTVM census stations)",
+    "importColumns": "Columns: {{columns}}",
+    "importRun": "Import",
+    "importDone": "{{rows}} rows read, {{imported}} imported, {{unmatched}} not matched."
   },
   "errorPage": {
     "notFoundTitle": "This page doesn't exist",
@@ -462,7 +473,7 @@
     "home": "Go to your start page"
   },
   "landing": {
-    "tagline": "Road hazards and repair priorities for Peninsular Malaysia",
+    "tagline": "Road hazards and repair priorities for Perak",
     "title": "Every road has an owner.",
     "body": "Report a hazard, see where it is on the map, and know which agency is responsible for fixing it.",
     "hazardsLabel": "Hazards you can report",
@@ -471,7 +482,7 @@
       "FALLEN_TREE": "A tree or large branch blocking the road.",
       "SINKHOLE": "Ground collapsing under or beside the road."
     },
-    "coverage": "Covers federal, state, municipal and expressway roads in Peninsular Malaysia.",
+    "coverage": "Covers federal, state, council and expressway roads across Perak.",
     "choose": "What do you want to do?",
     "report": {
       "title": "Seen a hazard on the road?",
@@ -543,7 +554,7 @@
     "another": "Report another hazard",
     "errors": {
       "NOT_ON_ROAD": "That spot is more than 50 m from a mapped road. Move the pin onto the road.",
-      "OUTSIDE_COVERAGE": "That spot is outside Peninsular Malaysia, which this service covers.",
+      "OUTSIDE_COVERAGE": "That spot is outside Perak, which this service covers.",
       "PIN_TOO_FAR": "The pin is {{distance_m}} m from where you took the photo. Keep it within {{max_m}} m.",
       "GPS_TOO_COARSE": "Your location was only accurate to {{accuracy_m}} m. Move into the open and take the photo again.",
       "CAPTURE_EXPIRED": "This photo has expired or was already checked. Take the photo again."
@@ -635,7 +646,7 @@
     "traffic": "Traffic",
     "adt": "vehicles a day (ADT)",
     "heavy": "heavy vehicles",
-    "adtEstimated": "Estimated from the road type: no JKR census station on this road.",
+    "adtEstimated": "Estimated: JKR design-standard traffic bands (ATJ 8/86) for this road type, its lanes and whether it's in town. Not a census count.",
     "adtSource": "Source: {{source}}",
     "congestionChart": "Average speed compared with free-flow speed, last 30 days",
     "speedRatio": "Speed vs free flow",

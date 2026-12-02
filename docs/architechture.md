@@ -456,7 +456,7 @@ create table job_runs (
 
 ## 7. Road Segmentation and Jurisdiction Engine
 
-1. **Extract roads.** Download the Geofabrik Malaysia extract and keep `highway=*` ways inside Peninsular Malaysia (pyrosm).
+1. **Extract roads.** Read the Geofabrik Malaysia extract (`scripts/extract_osm.py`, pyosmium) and keep every public `highway=*` way in Perak, clipped to the Perak state polygon. Gated and private roads, unnamed service roads and university campus roads are left out.
 2. **Segment.** Merge ways that share a `ref` and name, then split them into segments of at most 1 km.
 3. **Classify each segment by its `ref` tag.** A `ref` can hold several values separated by `;` — take the most authoritative.
    - `^E\d+` → EXPRESSWAY. Owner: LLM; maintainer: concessionaire from the `operator` tag.
@@ -473,7 +473,7 @@ create table job_runs (
 4. **Spatial join** against state and district polygons:
    - JKR Daerah = district office; JKR Negeri = state office.
    - Federal segments get the zone concessionaire from `states.federal_zone`.
-   - Municipal segments get the PBT whose polygon contains them, falling back to the district.
+   - Municipal segments get their council (PBT). OSM has a boundary only for MB Ipoh, so `build_network.py` builds the other areas from a table of Perak's 15 councils by district (`PERAK_COUNCILS`). Kinta is MB Ipoh plus MD Batu Gajah (the rest of the district). A district with several councils (Larut, Matang dan Selama; Hulu Perak) is split by the nearest council town. Each assumed area carries a note, and every owner stays Provisional until checked.
 5. **Apply overrides.** `jurisdiction_overrides` always wins (officer corrections).
    - **Provisional until checked.** Steps 3–4 give a best guess from OpenStreetMap, not an official record. Every referral is `PROVISIONAL` until an officer checks it against an authoritative source: the JKR road register, a state road list, a council boundary map or a site visit.
    - The officer then either **confirms** the owner (`action = CONFIRMED`) or **corrects** it (`action = CORRECTED`), and names the source checked (`evidence`). This is migration 0010.
@@ -482,10 +482,25 @@ create table job_runs (
    - The Admin page shows how many roads are checked, the share that had the right owner (spec §10 target: ≥ 95%), and the highest-priority roads still provisional.
    - `scripts/sample_jurisdiction_check.py` draws the 50-road sample for that manual check, spread across road classes.
 6. **Enrich.**
-   - `karst` / `ex_mining`: intersect with digitised polygons.
-   - `tree_cover`: OSM `natural=tree|tree_row|wood` within a 30 m buffer.
+   - `karst` / `ex_mining`: the hand-drawn Kinta outlines (`data/geology.geojson`, approximate) plus OSM evidence across Perak:
+     - old mining land: quarries, and lakes and ponds in the tin-belt districts (Kinta, Kampar, Batang Padang, Larut);
+     - limestone: 500 m around cave entrances, and around cliffs, bare rock and peaks within 2 km of a cave.
+     Each becomes one zone, named with its source.
+   - `tree_cover`: OSM `natural=tree|tree_row|wood` within a 30 m buffer, for every Perak road.
    - `criticality`: hospitals, schools and fire stations within 1 km, plus road class.
-   - `adt`: nearest RTVM census station on the same route, otherwise a class default.
+   - `adt`: an RTVM census count when imported (Admin → Import real records), otherwise an **estimate** (`services/traffic.py`, `adt_source = ESTIMATE_ATJ`):
+     - It uses the traffic bands of JKR's design standard, Arahan Teknik Jalan 8/86: >10,000, 3,000–10,000, 1,000–3,000, 150–1,000 and <150 vehicles a day.
+     - Each road's band comes from its OSM type, whether it's urban (within 3 km of a town or city, or inside MB Ipoh), and lanes (4 or more add a band).
+     - The official class sets a floor: a federal route is at least 1,000–3,000.
+     - The value is the band's geometric middle. It orders roads; it doesn't count cars.
+     - The priority score marks traffic as estimated unless it comes from RTVM (migration 0013).
+
+**Coverage.** Perak only: 70,857 segments, 20,649 km, in 12 districts (rebuilt 2 Dec 2026). `pilot` is `UTP` inside the 15 km focus circle around UTP Seri Iskandar, otherwise `PERAK` (migration 0014). Reports outside Perak are refused (`OUTSIDE_COVERAGE`).
+
+**Rebuilding** (`build_network.py`) keeps real records:
+- It deletes derived rows (predictions, snapshots, explanations) and any demo rows, without `TRUNCATE ... CASCADE`, so `news_items` and report history survive.
+- Real incidents and accidents are re-snapped to the new segments by location: 50 m for app reports, 200 m for news.
+- Districts and agencies are upserted with stable ids, so accounts' area settings stay valid.
 
 ---
 
@@ -572,7 +587,7 @@ sequenceDiagram
 - **Trained model:** `HistGradientBoostingClassifier` per hazard, then isotonic calibration (capped at 0.95).
 - **The model is used only if it beats the baseline on validation:** higher PR-AUC, and Brier score no more than 5% worse.
 
-**Evaluation split** (`app/ml/split.py`). Training rows are weekly snapshots of each pilot segment over the last 12 months, each with a 7- or 30-day outcome window.
+**Evaluation split** (`app/ml/split.py`, used once a hazard has enough real reports). Training rows are weekly snapshots of each Perak segment over the last 12 months, each with a 7- or 30-day outcome window.
 
 ```
 | train (~60%) | 30-day gap | validation (~20%) | 30-day gap | test (~20%) |
@@ -613,7 +628,14 @@ sequenceDiagram
 | HIGH      | 0.40 – 0.70 |
 | VERY_HIGH | ≥ 0.70      |
 
-**Honesty:** while training data is mostly synthetic, the model card and the Prediction view show a "trained on demo data" banner.
+**Rule-based mode (real data only).** The app has no demo data, so at first there are too few real reports to train on.
+- A hazard needs `MIN_TRAIN_EVENTS` (30) real reports in the last year before a model is trained for it.
+- Until then the rule-based baseline scores every Perak road from real inputs: weather, the traffic estimate, geology, tree cover and report history.
+- Its output is stored as the road's **percentile across Perak**. Risk levels come from percentile bands: top 2% Very high, next 8% High, next 20% Medium, the rest Low.
+- The model version contains `-rules-`, and the API returns `relative: true`. The app then says "Riskier than 97% of Perak roads", never "97% chance".
+- The model card says how many real reports there are and how many are needed.
+- The real-world check still runs, and tests the rules against real news hazards.
+- Top-3 factors are stored for Medium risk and above only, which keeps the table small.
 
 ---
 
@@ -629,19 +651,19 @@ sequenceDiagram
 
 The default weights are a judgement (spec §6). Two checks test them.
 
-**Sensitivity** (`scripts/priority_sensitivity.py`, read-only). For each pilot area, change one weight at a time (×0.5, ×0.75, ×1.25, ×1.5, the rest re-normalised) and rank again. It reports how many of the top 10 and top 20 roads stay, Kendall's tau over the top 50, and whether the #1 road changes. "Stable" = at least 8 of the top 10 stay.
+**Sensitivity** (`scripts/priority_sensitivity.py`, read-only). For each area, change one weight at a time (×0.5, ×0.75, ×1.25, ×1.5, the rest re-normalised) and rank again. It reports how many of the top 10 and top 20 roads stay, Kendall's tau over the top 50, and whether the #1 road changes. "Stable" = at least 8 of the top 10 stay.
 
-Result, 30 Nov 2026 (Supabase, default profile, 84 changed rankings):
+Result, 2 Dec 2026 (Supabase, real Perak data only, default profile, 84 changed rankings):
 
-| Pilot area | Roads | Lowest top-10 kept | Lowest top-20 kept | Lowest tau (top 50) | #1 road changed |
+| Area | Roads | Lowest top-10 kept | Lowest top-20 kept | Lowest tau (top 50) | #1 road changed |
 |---|---|---|---|---|---|
-| UTP | 5,293 | 9/10 (criticality ×1.5) | 17/20 (safety, severity, SLA) | 0.80 (severity ×1.5) | never |
-| Kinta | 17,591 | 9/10 (7 of 28 changes) | 20/20 | 0.85 (severity ×0.5) | never |
-| KL | 16,945 | 9/10 (2 of 28 changes) | 19/20 | 0.90 (severity ×0.5) | 3 of 28: safety ×0.5, ×0.75; SLA ×1.5 |
+| UTP focus area | 5,304 | 10/10 (every change) | 19/20 | 0.89 (criticality ×0.5) | never |
+| Kinta | 20,576 | 10/10 (every change) | 20/20 | 0.72 (predicted ×0.5) | never |
+| Larut, Matang dan Selama | 8,243 | 4/10 (criticality ×0.5) | 7/20 | 0.58 (criticality ×0.5) | 4 of 28: predicted ×0.5, ×0.75; criticality ×1.25, ×1.5 |
 
-- Every weight is stable for every change tested, ×0.5 to ×1.5: at least 9 of the top 10 roads stay.
-- The #1 road in KL is a near tie. Cutting the safety weight, or raising the SLA weight by half, puts another road first. All the same roads stay in the top 10.
-- Limits: incidents are still demo data, so severity, recurrence and SLA come from synthetic reports. Stable is not the same as right. Rerun this when real reports arrive, and read it with the officer feedback below.
+- **Where real reports and crashes exist (UTP, Kinta), the top 10 never changes** for any weight change from ×0.5 to ×1.5. Real hazards and crashes anchor the top roads.
+- **Where there are none yet (Larut, around Taiping), the order rests on predicted risk and nearby schools, hospitals and fire stations**, so it moves when those two weights move: 5 of 28 changes keep fewer than 8 of the top 10. Every other weight is stable there.
+- So the weights matter most where data is thinnest. That is where officer feedback (below) and more real reports are worth the most. Rerun this as the news backfill and app reports fill in.
 
 **Officer feedback.** On Road Analysis an officer answers "Does this road's priority look right?". A disagreement says which way: should rank higher, should rank lower, wrong action, or wrong agency, plus an optional note. The server stores the rank, score and weights the officer saw (`ranking_feedback`). Admin → Ranking feedback shows the agreement rate, the reasons, and the roads with the most disagreement. These votes, not our own opinion, decide whether a weight should change.
 
@@ -748,9 +770,9 @@ ASTRAL_BACKUP_DIR=...                # default %USERPROFILE%\AstralBackups
 
 ---
 
-## 16. Synthetic Demo Data Generator
+## 16. Synthetic Demo Data Generator (retired)
 
-`scripts/seed_synthetic.py` generates 12 months of incidents and accidents along real segments in the pilot areas:
+**Retired on 2 Dec 2026.** The app now runs on real Perak data only, and the Perak rebuild deleted every synthetic row. `app/ml/synthetic.py` is kept for offline testing of the pipeline, and refuses to run without `--allow-demo`. What it did:
 
 - Potholes are weighted by rainfall, heavy traffic and past recurrence.
 - Sinkholes are concentrated in karst and ex-mining polygons, especially after dry-to-wet swings.
@@ -795,6 +817,7 @@ The Supabase free plan has no backups, so they are taken by hand to a folder on 
   - Backup: 47 s, 46.7 MB, 29 tables and 851,346 rows.
   - Restore: 50 s. All 29 row counts matched, and PostGIS measured 38,049 km of road.
   - Recovery point: the last manual backup. Recovery time: under 5 minutes to a working copy.
+  - Before the Perak rebuild, 2 Dec 2026: a fresh backup (46.8 MB, 851,348 rows) restored with every row count matching. After the rebuild the database is 101 MB (from 318 MB).
 - **Not covered:**
   - Photos in Supabase Storage. A restored report keeps its photo path, but the photo itself is not in the dump.
   - Clerk accounts. Clerk holds them.
@@ -809,12 +832,23 @@ To recover into a new Supabase project: enable PostGIS, pgcrypto and uuid-ossp i
 
 Targets (spec NFR-02): map area queries under 500 ms; a district's priority ranking under 5 s. Figures are p95, the time 95% of requests beat. No request failed in any run.
 
+First run, 1 Dec 2026 (old network: 28,055 Perak segments):
+
 | Screen | 1 officer | 10 officers, before | 10 officers, after | 25 officers, after | Target |
 |---|---|---|---|---|---|
 | Map roads | 384 ms | 9.7 s | 537 ms | 1.8 s | 500 ms |
 | Map hazards | 254 ms | 3.1 s | 358 ms | 3.4 s | 500 ms |
 | Priority list (district) | 558 ms | 6.5 s | 827 ms | 2.2 s | 5 s |
 | Dashboard | 209 ms (median) | 35.7 s | 318 ms | 5.5 s | none |
+
+Rerun, 2 Dec 2026, after the Perak rebuild (every road in Perak: 70,857 segments; the dashboard ranks all of them):
+
+| Screen | 1 officer | 10 officers | 25 officers | Target |
+|---|---|---|---|---|
+| Map roads | 604 ms | 494 ms | 4.9 s | 500 ms |
+| Map hazards | 318 ms | 340 ms | 7.0 s | 500 ms |
+| Priority list (Perak Tengah) | 621 ms | 596 ms | 17.0 s | 5 s |
+| Dashboard | 164 ms (median) | 343 ms | 8.7 s | none |
 
 **What the test found:**
 - The dashboard's top 5 ranked every road in the state on every visit, about 1 s of database time each.
@@ -827,8 +861,9 @@ Targets (spec NFR-02): map area queries under 500 ms; a district's priority rank
 - Officers still see their own changes at once.
 
 **Limits:**
-- With 10 busy officers, every screen meets its target except map roads, which is close (537 ms against 500 ms).
-- With 25, the API stays up with no errors, but waits grow while the dashboard rebuilds.
+- With 10 busy officers, every screen meets its target on the full Perak network (map roads 494 ms against 500 ms).
+- With 25, the API stays up with no errors, but waits grow while the dashboard rebuilds. The rebuild now ranks 70,857 roads instead of 28,055, so the 25-officer waits are longer than on 1 Dec (priority list 17 s p95).
+- A single officer's first dashboard load after a change can take about 3 s, for the same reason.
 - The limit is the free Supabase database (shared CPU, 10 pooled connections) and the trip from the PC to Singapore.
 - To serve a whole state, move to Supabase Pro compute and run the API next to the database (§17.6).
 

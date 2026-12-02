@@ -120,6 +120,7 @@ export default function Admin() {
       <OwnershipChecks />
       <RankingFeedbackSummary />
       <ReportingPerformance />
+      <ImportRecords />
     </div>
   )
 }
@@ -217,6 +218,9 @@ function TestMetrics({ m }: { m: ModelMetrics }) {
   ]
   return (
     <>
+      {m.mode === 'relative' && (
+        <p className="mt-3 max-w-prose text-sm">{t('admin.relativeMode', { count: m.real_reports_365d ?? 0, min: m.min_to_train ?? 30 })}</p>
+      )}
       {m.split && (
         <p className="mt-3 text-sm">
           {t('admin.chosenOnValidation')}
@@ -498,5 +502,53 @@ function ReportingPerformance() {
         </div>
       ))}
     </section>
+  )
+}
+
+interface ImportResult { rows: number; imported?: number; matched_segments?: number; already_imported?: number; unmatched: unknown[] }
+
+/** CSV imports of real records: police (PDRM) crashes for the safety score, and RTVM traffic counts. */
+function ImportRecords() {
+  const { t } = useTranslation()
+  return (
+    <section className="mt-12">
+      <h2 className="text-xl font-semibold">{t('admin.importTitle')}</h2>
+      <p className="mt-1 max-w-prose text-road">{t('admin.importBody')}</p>
+      <div className="mt-4 grid gap-6 md:grid-cols-2">
+        <CsvImport path="/admin/import/accidents" title={t('admin.importAccidents')} columns="date, lat, lng, deaths, injuries, source_ref" />
+        <CsvImport path="/admin/import/rtvm" title={t('admin.importRtvm')} columns="station_id, route_ref, state_code, lat, lng, year, adt, heavy_pct" />
+      </div>
+    </section>
+  )
+}
+
+function CsvImport({ path, title, columns }: { path: string; title: string; columns: string }) {
+  const { t } = useTranslation()
+  const api = useApi()
+  const [file, setFile] = useState<File | null>(null)
+  const upload = useMutation({
+    mutationFn: () => {
+      const form = new FormData()
+      form.append('file', file!)
+      return api<ImportResult>(path, { method: 'POST', form })
+    },
+  })
+  const r = upload.data
+  return (
+    <form className="border-l-4 border-hairline bg-kerb p-4 text-sm" onSubmit={(e) => { e.preventDefault(); if (file) upload.mutate() }}>
+      <p className="font-semibold">{title}</p>
+      <p className="mt-1 text-road">{t('admin.importColumns', { columns })}</p>
+      <label className="mt-3 block">
+        <span className="sr-only">{title}</span>
+        <input type="file" accept=".csv,text/csv" className="min-h-11" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+      </label>
+      <Button type="submit" className="mt-3" disabled={!file || upload.isPending}>{t('admin.importRun')}</Button>
+      {upload.isError && <div className="mt-3"><ErrorBox error={upload.error} /></div>}
+      {r && (
+        <p className="mt-3" role="status">
+          {t('admin.importDone', { rows: r.rows, imported: r.imported ?? r.matched_segments ?? 0, unmatched: r.unmatched.length })}
+        </p>
+      )}
+    </form>
   )
 }
