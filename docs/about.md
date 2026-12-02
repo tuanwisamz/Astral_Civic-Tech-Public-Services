@@ -71,11 +71,12 @@ Anyone can register; registering always creates a public account, and only an ad
 
 ```text
  Public / officers ── browser ──▶ React app ──▶ FastAPI ──▶ Supabase Postgres + PostGIS
-                                   (Clerk sign-in)  │              ▲
-                                                    ├─ Gemini: photo check, news extraction,
-                                                    │          AI summary and assistant
- Scheduled jobs ── weather, warnings, news, traffic ─┘              │
- Nightly model ── train, predict 7 / 30-day risk ───────────────────┘
+                                  (Clerk sign-in)  │                  ▲
+                                                   └─ Gemini: photo   │
+                                                      check, AI summary, assistant
+ GitHub Actions, on a schedule:                                       │
+   data jobs ── weather, warnings, news (Gemini), traffic ────────────┤
+   nightly model ── train, predict 7 / 30-day risk ───────────────────┘
 ```
 
 | Layer | Technology |
@@ -85,7 +86,7 @@ Anyone can register; registering always creates a public account, and only an ad
 | Database | Supabase Postgres with PostGIS for road geometry and spatial queries |
 | Sign-in | Clerk (email with verification code, or Google), custom pages |
 | AI | Google Gemini: photo classification, news extraction, summaries and the assistant. Every number in an AI answer comes from the database |
-| Prediction | Gradient-boosted trees (scikit-learn) per hazard, calibrated, with SHAP explanations. They're kept only if they beat a rule-based baseline on a validation period. They are then scored once on a later test period that was kept apart, with 30-day gaps between periods. For potholes the model wins: test PR-AUC 0.187 (95% range 0.159–0.219) vs 0.136 for the baseline, and 72% of potholes fall on the riskiest 10% of roads |
+| Prediction | Gradient-boosted trees (scikit-learn) per hazard, calibrated, with SHAP explanations. They're kept only if they beat a rule-based baseline on a validation period. They are then scored once on a later test period that was kept apart, with 30-day gaps between periods. For potholes the model wins: test PR-AUC 0.180 (95% range 0.150–0.214) vs 0.132 for the baseline, and 72% of potholes fall on the riskiest 10% of roads (nightly run, 1 Dec 2026). For sinkholes and fallen trees the baseline is used |
 | Data sources | OpenStreetMap roads and boundaries, Open-Meteo weather, MET Malaysia warnings, data.gov.my flood feed, TomTom live traffic, Malaysian news via Google News |
 
 The whole system runs on free tiers and open data, at **RM0 a month**.

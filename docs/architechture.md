@@ -24,7 +24,7 @@
 - Geo: shapely, pyproj, pyrosm
 - HTTP and feeds: httpx, feedparser
 - AI SDK: google-genai
-- Rate limiting: slowapi
+- Rate limiting: per-minute limits in our own middleware (`core/ratelimit.py`, on the `limits` library); daily limits in Postgres (`services/usage.py`)
 
 ### Database
 
@@ -48,9 +48,11 @@
 
 ### Hosting (free)
 
-- Frontend: Netlify or Vercel (free)
-- Backend: Render free web service (sleeps when idle) or Hugging Face Spaces (Docker)
-- Scheduler: GitHub Actions cron calls `/internal/jobs/*`, which also keeps Supabase from pausing
+- Frontend: Netlify (`netlify.toml`).
+- API: production runs on a localhost PC for the pilot. `render.yaml` also deploys it to Render's free plan (Singapore), which sleeps when idle.
+- Scheduled jobs run in GitHub Actions and write straight to Supabase (`cron-jobs.yml` → `scripts/run_job.py`), so they work while the API is offline.
+- `ml-nightly.yml` trains and predicts at 02:00 MYT. `job-watchdog.yml` checks every 3 hours that the jobs are still running (§17).
+- The daily `cleanup` job also keeps the free Supabase project from pausing.
 
 ---
 
@@ -62,21 +64,24 @@ flowchart LR
     P[Public reporter<br/>mobile web]
     O[JKR officer / stakeholder / admin<br/>dashboard]
   end
-  FE[React + Vite + Tailwind<br/>Netlify / Vercel]
+  FE[React + Vite + Tailwind<br/>Netlify]
   CL[Clerk Auth]
-  BE[FastAPI backend<br/>Render free]
+  BE[FastAPI backend<br/>localhost, or Render free]
   DB[(Supabase Postgres + PostGIS)]
   ST[(Supabase Storage<br/>report photos)]
   GM[Gemini API<br/>3.6 Flash / 3.5 Flash-Lite]
-  ML[scikit-learn models<br/>joblib in backend]
+  NOM[Nominatim<br/>addresses]
+  subgraph GH[GitHub Actions]
+    JOBS[Data jobs<br/>cron-jobs.yml]
+    ML[Train + predict<br/>ml-nightly.yml]
+    WD[Job watchdog<br/>job-watchdog.yml]
+  end
   subgraph Free external data
-    OSM[OpenStreetMap / Geofabrik / Nominatim]
     MET[data.gov.my weather, warnings, flood]
     OM[Open-Meteo rainfall & wind]
     TT[TomTom Traffic Flow]
-    NEWS[News RSS + Reddit]
+    NEWS[Google News RSS + Reddit]
   end
-  GH[GitHub Actions cron]
 
   P --> FE
   O --> FE
@@ -85,13 +90,15 @@ flowchart LR
   BE --> DB
   BE --> ST
   BE --> GM
-  BE --> ML
-  BE --> OSM
-  BE --> MET
-  BE --> OM
-  BE --> TT
-  BE --> NEWS
-  GH -->|X-Cron-Secret| BE
+  BE --> NOM
+  JOBS --> MET
+  JOBS --> OM
+  JOBS --> TT
+  JOBS --> NEWS
+  JOBS --> GM
+  JOBS --> DB
+  ML --> DB
+  WD -->|reads job_runs| DB
 ```
 
 ---
@@ -121,7 +128,7 @@ flowchart LR
 | Fallen tree | Green  | `#16A34A` | Tree glyph                             |
 | Sinkhole    | Brown  | `#8B4513` | Inverted-triangle / hole glyph         |
 
-All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are used on markers, charts, filter chips and the legend.
+All colours and icons live in one file, `Client/astral/src/lib/hazards.ts`, and are used on markers, charts, filter chips and the legend.
 
 **Current view**
 
@@ -147,6 +154,7 @@ All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are u
 - Owner agency and maintainer (concessionaire)
 - Priority score, recommended action
 - Officer actions
+- Ownership check: the owner shows as Provisional until an officer confirms or corrects it against an official source
 
 ### 4.2 Zones
 
@@ -163,18 +171,18 @@ All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are u
   - Natural-disaster frequency: trees, sinkholes, weather/flood warnings
   - Deaths and injuries, each with its source label
 - AI summary card (P1).
+- Officer vote: "Does this road's priority look right?" (§11.1).
 
 ### 4.4 Prioritized Roads
 
 - Ranked table: rank, road, district, class, owner, score, breakdown bar, recommended action, SLA status.
 - Mini-map linked to the table (hover highlights the road).
-- Weight sliders for what-if analysis (P1); export CSV/PDF (P1).
+- Weight sliders for what-if analysis (P1); export CSV and print (P1).
 
 ### 4.5 Dashboard Home
 
 - 4 KPIs (shown as one compact strip): open incidents by type, overdue SLAs, active weather warnings, roads at High risk.
-- Top 5 priority roads in the current scope.
-- Recent activity feed.
+- Top 5 priority roads in the current scope. The result is shared by everyone with the same scope for up to a minute, and rebuilt at once when any incident changes (§17.4).
 
 ### 4.6 Account Pages
 
@@ -190,6 +198,18 @@ All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are u
 - Landing: public → Live Map (public view) with Report a hazard and My reports; officer, viewer, admin → Dashboard. The client reads the role from `publicMetadata` for display only; the API enforces it.
 - Without a Clerk key (local development), account pages say sign-in isn't connected and the API's dev-only auth bypass applies.
 
+### 4.6a Admin and Settings
+
+- **Admin** (admin only), one page in sections:
+  - Users: grant roles and areas.
+  - Data sources: job health, with a banner for late or stuck jobs (§17.1), **Run now**, and today's free-tier quota use.
+  - Prediction models: the model card (§10).
+  - Agencies: contacts and contract dates.
+  - Ownership checks: how many roads are checked, how many were right, and which to check next.
+  - Ranking feedback: officers' votes on the ranking (§11.1).
+  - Reporting performance: photo-to-submit time and success, by language (§9).
+- **Settings** (anyone signed in): account details, language, password (or a note for Google-only accounts), and deleting the account.
+
 ### 4.7 Visual Design
 
 "Road paint" direction (spec §9.3): asphalt `#2E3236`, road grey `#5A6168`, concrete `#EDEFEE`, kerb white `#FFFFFF`, marking yellow `#F5C400`, overdue red `#C62828`, as Tailwind `@theme` tokens in `src/index.css`. Shared components live in `components/ui/`: route plate, buttons, form field, nav rail, scope breadcrumb, KPI strip, ledger row, drawer, toast, empty state. Tokens, wireframes and design review notes: `Client/astral/DESIGN.md`.
@@ -199,35 +219,38 @@ All colours and icons live in one file, `frontend/src/lib/hazards.ts`, and are u
 ## 5. Code Structure
 
 ```text
-smart-analysis-road/
-├── frontend/
-│   └── src/
-│       ├── app/            # router, providers (Clerk, QueryClient, i18n)
-│       ├── pages/          # Dashboard, LiveMap, Zones, ZoneDetail, RoadAnalysis,
-│       │   │               # Priority, Assistant, Admin, Report, ReportStatus, MyReports
-│       │   └── auth/       # SignIn, Register, ForgotPassword, SsoCallback
-│       ├── components/
-│       │   ├── map/        # MapView, IncidentLayer, PredictionLayer, Legend, ModeToggle
-│       │   ├── charts/
-│       │   ├── incident/   # Drawer, StatusStepper, SlaTimer
-│       │   ├── priority/   # PriorityTable, BreakdownBar, WeightSliders
-│       │   └── ui/
-│       ├── lib/            # api.ts (adds Clerk token), hazards.ts, format.ts
-│       └── i18n/           # en.json, ms.json
-├── backend/
-│   └── app/
-│       ├── main.py
-│       ├── core/           # config, auth (Clerk keys), db, rate limits, errors
-│       ├── api/v1/         # meta, dashboard, map, reports, incidents, segments,
-│       │                   # zones, priority, predictions, ai, admin, internal, webhooks
-│       ├── models/         # SQLAlchemy + GeoAlchemy2
-│       ├── schemas/        # Pydantic
-│       ├── services/       # jurisdiction, dedupe, sla, priority, gemini, geocode, storage
-│       ├── ingest/         # warnings, forecast, flood, weather, traffic, news, rtvm
-│       └── ml/             # features, baseline, train, predict, artifacts/*.joblib
-├── scripts/                # load_osm.py, segment_roads.py, load_boundaries.py,
-│                           # seed_agencies.py, digitise_karst.md, seed_synthetic.py
-└── .github/workflows/      # ci.yml, cron-jobs.yml
+Astral/
+├── Client/astral/src/
+│   ├── app/            # App (routes), Layout, auth (Clerk + useApi), guards, scope
+│   ├── pages/          # Landing, Dashboard, LiveMap, Zones, RoadAnalysis, Priority, Assistant,
+│   │   │               # Admin, Report, ReportStatus, MyReports, Settings, RouteError
+│   │   └── auth/       # SignIn, Register, ForgotPassword, SsoCallback
+│   ├── components/
+│   │   ├── map/        # layers, Legend
+│   │   ├── incident/   # Drawer, OwnershipCheck
+│   │   ├── priority/   # BreakdownBar, RankingFeedback
+│   │   ├── report/     # CameraCapture
+│   │   └── ui/         # Button, Field, Status, Toast, RoutePlate, AssumedDeadline, ...
+│   ├── lib/            # api.ts, types.ts, hazards.ts, factors.ts, format.ts
+│   └── i18n/           # en.json, ms.json
+├── server/
+│   ├── app/
+│   │   ├── main.py
+│   │   ├── core/       # config, auth (Clerk keys, dev bypass), db, ratelimit, errors
+│   │   ├── api/v1/     # meta (health, config, dashboard), map, reports, incidents, segments,
+│   │   │               # priority (ranking, feedback, zones), ai, admin (incl. internal jobs), me
+│   │   ├── queries/    # SQL shared by endpoints: incidents, segments, priority (live ranking)
+│   │   ├── services/   # jurisdiction, scope, sla, priority, gemini, geocode, photos, storage,
+│   │   │               # clerk, usage, domain, incident_status
+│   │   ├── ingest/     # job registry + retries, schedule (late/stuck), weather, news, maintenance
+│   │   └── ml/         # features, split, models (train, evaluate, predict), synthetic
+│   ├── migrations/     # 0001–0012, applied by migrate.py
+│   └── tests/
+├── scripts/            # loaders: extract_osm, build_network, backfill_weather, backfill_news
+│                       # checks: sample_jurisdiction_check, priority_sensitivity
+│                       # operations: run_job, check_jobs, backup_db, restore_drill, load_test
+├── data/               # geology.geojson; raw/ is gitignored (downloads, CSV results)
+└── .github/workflows/  # ci, cron-jobs, ml-nightly, job-watchdog
 ```
 
 ---
@@ -468,19 +491,23 @@ create table job_runs (
 
 ## 8. Ingestion Pipelines
 
-| Job            | Source                                                                          | Schedule (MYT)                                            | Free budget                               |
-| -------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------- |
-| `warnings`     | data.gov.my `/weather/warning`                                                  | Every 3 h                                                 | Small                                     |
-| `forecast`     | data.gov.my `/weather/forecast`                                                 | Daily 06:00                                               | Small                                     |
-| `flood` (P1)   | data.gov.my `/flood-warning`                                                    | Hourly                                                    | Small                                     |
-| `weather`      | Open-Meteo forecast + archive per 0.1° cell, multiple coordinates per request   | Daily 05:00                                               | Well under 10k/day                        |
-| `traffic` (P1) | TomTom Flow Segment Data, top 50 priority segments                              | Hourly                                                    | About 1,200 of 2,500/day                  |
-| `news`         | Google News RSS (BM + EN keywords), Bernama / Malay Mail / The Star RSS, Reddit | Hourly                                                    | About 100–300 Gemini Flash-Lite calls/day |
-| `predict`      | Internal                                                                        | Nightly 02:00                                             | —                                         |
-| `priority`     | Internal                                                                        | After `predict`, and on incident change (debounced 1 min) | —                                         |
-| OSM refresh    | Geofabrik                                                                       | Monthly (manual)                                          | —                                         |
+| Job | Source | Schedule (MYT) | Free budget |
+| --- | --- | --- | --- |
+| `warnings` | data.gov.my `/weather/warning` | Every 3 h, at :40 | Small |
+| `forecast` | data.gov.my `/weather/forecast` | Daily 05:40 | Small |
+| `weather` | Open-Meteo forecast + archive per 0.1° cell, several coordinates per request | Daily 04:40 | Well under 10k/day |
+| `flood` (P1) | data.gov.my `/flood-warning` | Hourly, at :15 | Small |
+| `traffic` (P1) | TomTom Flow Segment Data, top 50 priority segments + 20 around UTP | Hourly, at :15 | About 1,680 of 2,500/day |
+| `news` | Google News RSS (BM + EN keywords); Reddit when `REDDIT_CLIENT_ID` is set | Hourly, at :15 | About 100–300 Gemini Flash-Lite calls/day |
+| `cleanup` | Internal: unused photos, old snapshots, expired tokens, dead job runs | Daily 04:30 | — |
+| `priority` | Internal: refresh `segment_components` | By hand (Admin page); the nightly model run also refreshes it | — |
+| Nightly model | `python -m app.ml.models` in `ml-nightly.yml` | Daily 02:00 | — |
+| OSM refresh | Geofabrik | Monthly (manual) | — |
 
-Every run writes a row to `job_runs`. The Admin page shows the last run, errors and quota used.
+- Every run writes a row to `job_runs`. The Admin page shows the last run, errors and quota used, and flags late or stuck jobs (§17.1).
+- A scheduled job that fails is retried twice (§17.2).
+- GitHub's free scheduler runs late and skips runs. The hourly jobs actually ran about every 9 hours (§17.1).
+- To run a job by hand: `scripts/run_job.py <job>`, or **Run now** on the Admin page.
 
 ### 8.1 News and Social Pipeline
 
@@ -594,7 +621,7 @@ sequenceDiagram
 
 1. Load components per segment within the scope (formula in spec §6).
 2. Convert each component to a percentile rank within the scope; missing values use the district median and set `estimated=true`.
-3. Score = 100 × Σ wᵢcᵢ. Store the components (JSON) and the rank within the district.
+3. Score = 100 × Σ wᵢcᵢ, with the rank overall and within the district. This runs live in SQL on every request (`queries/priority.py`), so a status change re-ranks at once. Only the slow components (usage, safety, predicted risk, criticality) are precomputed, in the materialized view `segment_components`.
 4. Apply the recommended-action rules (spec §6).
 5. `POST /priority/simulate` runs the same function in memory with custom weights and saves nothing.
 
@@ -660,9 +687,11 @@ To change a rule after an agency confirms it, edit `SLA_RULES`: set the hours, s
 - FastAPI dependencies:
   - `current_user` verifies the token against Clerk's public keys (JWKS).
   - `require_role(...)` checks the role.
-  - `scope_filter()` limits officers and viewers to their own jurisdiction.
+  - `scope.for_user()` limits officers and viewers to their own jurisdiction. `ensure_segment_in_scope()` returns `403 OUT_OF_SCOPE` for a road outside it.
 - The frontend never talks to Supabase directly; all access goes through FastAPI with the service key.
-- Internal job endpoints require the `X-Cron-Secret` header. The Clerk webhook is verified with its Svix signature.
+- Signed-in users are mirrored into `app_users` on each request (`mirror_user`), so no Clerk webhook is needed.
+- Internal job endpoints require the `X-Cron-Secret` header.
+- The no-token dev bypass (`DEV_AUTH_ROLE`) works only when `APP_ENV` is `development` or `test`. Tests prove production ignores it (§17.5).
 - CORS allows only the frontend origin.
 - Photos sit in a private bucket and are served through 10-minute signed URLs.
 
@@ -671,26 +700,34 @@ To change a rule after an agency confirms it, edit `SLA_RULES`: set the hours, s
 ## 14. Environment Variables
 
 ```text
-# backend
-DATABASE_URL=postgresql+asyncpg://...pooler.supabase.com:6543/postgres
+# server/.env (server/.env.example lists them all)
+APP_ENV=development                  # production on Render; turns the dev bypass off
+DATABASE_URL=postgresql+asyncpg://...pooler.supabase.com:5432/postgres   # session pooler
 SUPABASE_URL=...
 SUPABASE_SERVICE_KEY=...
 CLERK_JWKS_URL=https://<your-clerk-frontend-api>/.well-known/jwks.json
-CLERK_SECRET_KEY=...                 # admin role changes via Clerk Backend API
+CLERK_SECRET_KEY=...                 # role changes and account deletion via Clerk's Backend API
 CLERK_AUTHORIZED_PARTIES=https://<app>.netlify.app,http://localhost:5173
-CLERK_WEBHOOK_SECRET=...
 GEMINI_API_KEY=...
 GEMINI_MODEL_VISION=gemini-3.6-flash
 GEMINI_MODEL_LITE=gemini-3.5-flash-lite
-TOMTOM_API_KEY=...
+TOMTOM_API_KEY=...                   # optional: the traffic job skips itself without it
+REDDIT_CLIENT_ID=... / REDDIT_CLIENT_SECRET=...   # optional
 NOMINATIM_USER_AGENT=smart-analysis-road/1.0 (contact email)
 CRON_SECRET=...
 FRONTEND_ORIGIN=https://<app>.netlify.app
+DEV_AUTH_ROLE= / DEV_AUTH_STATE=     # local only: act as this role (and state) without signing in
 
-# frontend
-VITE_API_BASE=https://<api>.onrender.com/api/v1
-VITE_CLERK_PUBLISHABLE_KEY=...
+# Client/astral/.env.local
+VITE_API_BASE=http://localhost:8000/api/v1
+VITE_CLERK_PUBLISHABLE_KEY=...       # leave empty to run without sign-in
 VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
+
+# GitHub repository secrets (data jobs, nightly model, watchdog)
+DATABASE_URL, GEMINI_API_KEY, TOMTOM_API_KEY
+
+# scripts/backup_db.py (optional)
+ASTRAL_BACKUP_DIR=...                # default %USERPROFILE%\AstralBackups
 ```
 
 ---
@@ -707,7 +744,7 @@ VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
 | data.gov.my                            | Open API                                                       | < 100/day                                     | —                                                       |
 | Nominatim                              | 1 request/second                                               | < 300/day                                     | Set a User-Agent; cache results                         |
 | OSM tiles                              | Light use under the tile usage policy                          | Demo traffic                                  | Switch to TomTom tiles if heavy                         |
-| Netlify/Vercel, Render, GitHub Actions | Free tiers                                                     | Hobby scale                                   | Render sleeps when idle; first request is slow          |
+| Netlify, Render, GitHub Actions        | Free tiers                                                     | Hobby scale                                   | Render sleeps when idle; GitHub runs schedules late (§17.1) |
 
 ---
 

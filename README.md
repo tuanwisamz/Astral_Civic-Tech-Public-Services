@@ -6,7 +6,7 @@ Decision support for JKR: which road to fix first, and which agency owns it.
 |---|---|
 | `Client/astral/` | React + Vite + Tailwind (TypeScript) |
 | `server/` | FastAPI API, SQL migrations, ingestion jobs (`app/ingest/`), ML (`app/ml/`), tests |
-| `scripts/` | One-off loaders: OSM extract, road network, weather backfill, run a job by hand |
+| `scripts/` | Loaders (OSM, road network, weather and news backfill), evidence checks, and operations (run a job, job check, backup, restore drill, load test) |
 | `data/` | Approximate karst and ex-mining polygons (`geology.geojson`); `data/raw/` is gitignored |
 | `docker-compose.yml` | Local PostGIS, used by the tests |
 | `render.yaml`, `netlify.toml` | Deploy settings for the API (Render) and the client (Netlify) |
@@ -17,7 +17,7 @@ One-time setup:
 
 ```powershell
 docker compose up -d                                   # PostGIS on localhost:54322
-Copy-Item server\.env.example server\.env              # then set DEV_AUTH_ROLE=officer
+Copy-Item server\.env.example server\.env              # then set DEV_AUTH_ROLE=officer, DEV_AUTH_STATE=A
 Copy-Item Client\astral\.env.example Client\astral\.env.local
 .venv\Scripts\python -m pip install -r server\requirements-dev.txt
 cd server; ..\.venv\Scripts\python migrate.py; cd ..
@@ -59,8 +59,9 @@ cd server
 ..\.venv\Scripts\python -m app.ml.models              # train, predict, refresh priority
 ```
 
-After that the jobs keep it current. GitHub Actions runs them on a schedule
-(`.github/workflows/cron-jobs.yml`, and `ml-nightly.yml` at 02:00 MYT). To run one by hand:
+After that the jobs keep it current. GitHub Actions runs them on a schedule straight against
+Supabase (`.github/workflows/cron-jobs.yml`, `ml-nightly.yml` at 02:00 MYT), and
+`job-watchdog.yml` emails you if one stops. To run one by hand:
 `.venv\Scripts\python scripts\run_job.py weather` (or warnings, forecast, flood, news, traffic,
 priority, cleanup).
 
@@ -121,6 +122,8 @@ Operations:
 - A load test drove a dashboard fix.
 - Tests prove production refuses the developer sign-in shortcut.
 
-Still to do, and needing a person rather than code: Clerk dashboard settings, pushing to GitHub,
-the Render and Netlify deploys, and the evidence and user-testing tasks. The list lives in
-`docs/implementation-plan.md`.
+Still to do, and needing people rather than code (live counts on 2 Dec 2026):
+- **News backfill:** 0 real hazards so far. Run `backfill_news.py` daily until it reports nothing left.
+- **Ownership checks:** 0 of the 50 sample roads checked. Record each one with **Confirm owner** or **Correct owner**.
+- **User testing:** no session yet (0 votes, 0 timed reports). Follow `docs/user-testing.md`.
+- After each push, redeploy the API (Render) and the site (Netlify), so the live site runs the same code.

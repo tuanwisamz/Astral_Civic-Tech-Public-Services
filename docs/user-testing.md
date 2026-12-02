@@ -19,7 +19,7 @@ For the students running a test session. It follows spec §9.4 and answers judge
 - Open the live site over HTTPS. The camera and GPS don't work on plain http.
 - Print a pothole photo for testers to photograph if there is no real pothole nearby. Tell them it's a test.
 - The live site may have the AI photo check off. Then the tester picks the hazard type. That still counts as a success.
-- Before the first session, migration 0012 must be on Supabase and the API redeployed. Without it the app records no timings.
+- Before each session, redeploy the live API and site from the latest code, then take a backup (`scripts/backup_db.py`). The live API must be current, or the app records no timings.
 
 **Tasks 2–5 setup (laptop, localhost).**
 - Run the app as in the README.
