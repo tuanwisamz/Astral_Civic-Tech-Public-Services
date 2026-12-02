@@ -84,6 +84,12 @@ latest result is in `docs/architechture.md` §11.1.
 User testing: follow `docs/user-testing.md`. Results show on the Admin page under **Ranking
 feedback** and **Reporting performance**.
 
+Operations (`docs/architechture.md` §17):
+- Back up before demos: `.venv\Scripts\python scripts\backup_db.py`. It saves to `%USERPROFILE%\AstralBackups`.
+- Prove a backup restores: `scripts\restore_drill.py`. It needs Docker.
+- Check the data jobs: `scripts\check_jobs.py`. GitHub also runs this every 3 hours and emails you when a job has stopped.
+- Load test: `scripts\load_test.py`, against a localhost API running as `DEV_AUTH_ROLE=officer`.
+
 ## Design
 
 UI work follows `Client/astral/DESIGN.md` (the "Road paint" system). Read it before adding a screen.
@@ -107,6 +113,13 @@ between them), and checked against real hazards from past news. Every road owner
 **Provisional** until an officer checks it against an official source. The weights are stable
 under ±50% changes (§11.1), officers can vote on each road's priority, and deadlines that no agency
 has confirmed are marked "(assumed)".
+
+Operations:
+- Late or stuck data jobs show on the Admin page, and GitHub emails the team about them.
+- Failed jobs retry twice.
+- Manual backups have a tested restore.
+- A load test drove a dashboard fix.
+- Tests prove production refuses the developer sign-in shortcut.
 
 Still to do, and needing a person rather than code: Clerk dashboard settings, pushing to GitHub,
 the Render and Netlify deploys, and the evidence and user-testing tasks. The list lives in

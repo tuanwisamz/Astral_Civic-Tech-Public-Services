@@ -121,6 +121,57 @@ Civil engineering students and lecturers test the app in English and Bahasa Mela
 
 Targets: 80% of tasks succeed, a SUS score of 70 or more, and a report in under 60 seconds. The app times each report itself, from photo to submit, and splits the result by language. It records no names. The test kit is `docs/user-testing.md`.
 
+## Running it day to day
+
+- **Health:** the Admin page shows a red banner when a data job has stopped. GitHub also emails the team when that happens. Failed jobs are retried twice automatically.
+- **Backups:** one command copies the database to the team PC. A second command proves the copy restores: on 1 Dec 2026 it restored all 851,346 rows in 50 seconds.
+- **Load:**
+  - Ten officers clicking every second get answers within the targets. The one exception is the road layer, which is just over: 537 ms against 500 ms.
+  - The test found the dashboard was holding everyone up. Officers in the same area now share one result. It is rebuilt the moment any hazard changes.
+- **Sign-in:** tests prove that production ignores the developer shortcut and refuses requests without a real Clerk sign-in.
+
+Details are in `docs/architechture.md` §17.
+
+## Roadmap and sustainability
+
+**1. Pilot with one JKR district (3 months).**
+- Perak Tengah officers use it alongside their current process.
+- Officers confirm road owners, starting with the 50-road sample.
+- Officers vote on the rankings.
+- The public reports through the app.
+- Success means: road owners confirmed, at least 80% agreement with the ranking, and reports filed in under 60 s.
+
+**2. Real data in (during the pilot).**
+- Each source replaces an estimate. The import paths already exist.
+- JKR road register: confirmed owners for every federal and state road.
+- RTVM traffic census: real traffic volumes in place of the road-type estimates. The Admin page imports the CSV.
+- PDRM accident records: real safety scores in place of the demo ones.
+- Real reports from the app and from news: the model retrains nightly on them, and the demo data is switched off.
+
+**3. Hand-over to JKR (after the pilot).**
+- JKR's IT unit takes over the code, the GitHub repository and the service accounts.
+- The architecture doc and its runbook (§17) are the hand-over pack.
+- A JKR admin manages officer roles from the Admin page.
+- The agencies table is updated with real contacts and the end dates of maintenance contracts.
+
+**4. Scale to every state.**
+- The Peninsula road network and its owners are already loaded.
+- Adding a state means four steps: officers for that state, its local council boundaries, its traffic data and an ownership check.
+
+**Cost.**
+- The pilot runs at RM0 on free tiers (§15).
+- A state-wide service needs:
+  - Supabase Pro at USD 25 a month, plus a larger compute size if the load test calls for it.
+  - An always-on API server, for example Render Starter at USD 7 a month.
+  - Paid Gemini use for the photo check.
+- That comes to roughly USD 50–100 (about RM 220–450) a month, before any JKR hosting discount.
+
+**Who maintains it.**
+- During the pilot: the student team, using the runbook.
+- After hand-over: JKR IT.
+- Daily work is automatic: data jobs, retraining, health checks and alerts.
+- A person is needed for four things: a backup before each change, resolving the alerts, confirming road owners, and reviewing the model card each month.
+
 ## Design and HCI basis
 
 - **"Road paint" visual design:** asphalt grey, kerb white and road-marking yellow. Yellow is used only for the one action to take, and route-number plates (FT1, A15, E2) are the signature element.

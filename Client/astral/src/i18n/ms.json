@@ -363,6 +363,13 @@
     "lastRun": "Kali terakhir {{when}}, {{items}} item",
     "neverRun": "Belum dijalankan",
     "runNow": "Jalankan sekarang",
+    "late": "Lewat",
+    "stuck": "Tersekat",
+    "lateAfter": "Lewat selepas {{hours}} jam tanpa larian berjaya",
+    "manual": "Dijalankan secara manual",
+    "staleTitle": "Sebahagian data sudah lapuk",
+    "staleBody": "Tugas ini tidak berjaya lebih lama daripada biasa: {{jobs}}. Ralat terakhir ada dalam senarai di bawah. Tekan Jalankan sekarang untuk mencuba lagi.",
+    "stuckBody": "Tugas ini bermula lebih 30 minit lalu dan tidak pernah selesai: {{jobs}}. Pembersihan harian akan menutupnya.",
     "quota": {
       "tomtom_today": "Panggilan TomTom hari ini",
       "open_meteo_today": "Panggilan Open-Meteo hari ini",

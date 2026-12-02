@@ -719,3 +719,101 @@ VITE_MAP_TILE_URL=https://tile.openstreetmap.org/{z}/{x}/{y}.png
 - Sinkholes are concentrated in karst and ex-mining polygons, especially after dry-to-wet swings.
 - Fallen trees are weighted by tree cover and afternoon thunderstorms in the inter-monsoon months.
 - Every row has `is_synthetic=true`; the UI shows a DEMO DATA badge and a hide toggle.
+
+---
+
+## 17. Operations
+
+How the system is kept running, and the evidence that it can be (judge point 6). Production is a localhost API on Supabase; the data jobs run in GitHub Actions.
+
+### 17.1 Health and alerts
+
+- `GET /api/v1/health` checks the database and PostGIS.
+- `app/ingest/schedule.py` decides when a job is **late**: no successful run for longer than `STALE_AFTER_HOURS`. A run still `RUNNING` after 30 minutes is **stuck**.
+- The limits come from measurement, not the schedule. Over 21 Nov–1 Dec 2026, GitHub's free scheduler ran the "hourly" jobs a median of 8.6 h apart (longest 13.5 h). It ran the 3-hourly warnings 9 h apart (longest 16.8 h) and the daily jobs about 24 h apart (longest 31 h). So the frequent jobs are late after 16 h and the daily ones after 48 h. A tighter limit would fire nearly every day, and people stop reading alerts that do.
+- The Admin page, under Data sources, shows a red banner listing late or stuck jobs, and marks each row.
+- `job-watchdog.yml` runs `scripts/check_jobs.py` every 3 hours. The check fails when any job is late or stuck, and GitHub then emails the person who last changed that workflow file. It only reads.
+- The daily `cleanup` job marks stuck runs as `ERROR` ("abandoned"), so a killed run doesn't look alive.
+- The frequent schedules run off the hour (:15, :40), because GitHub drops more runs at :00.
+
+### 17.2 Retries
+
+- The scheduled path (`scripts/run_job.py`, `POST /internal/jobs/{name}`) tries a failed job up to 3 times, 30 s and then 120 s apart. This rides out a short outage at data.gov.my, Open-Meteo or Gemini.
+- Each try writes its own `job_runs` row, so the Admin page shows every failure.
+- The Admin **Run now** button tries once, so the click doesn't hang.
+- All jobs are idempotent (upserts keyed on source IDs), so a retry can't create duplicates.
+
+### 17.3 Backups and the restore drill
+
+The Supabase free plan has no backups, so they are taken by hand to a folder on the team PC. Do this before every demo and test session, and after any data import.
+
+```powershell
+.venv\Scripts\python scripts\backup_db.py      # Supabase -> %USERPROFILE%\AstralBackups, keeps 14
+.venv\Scripts\python scripts\restore_drill.py  # newest backup -> throwaway Postgres 17 + PostGIS
+```
+
+- `backup_db.py` runs `pg_dump` from the `postgres:17` Docker image, which matches Supabase's Postgres 17.11. It dumps our `public` schema only, and saves the row count of every table next to the dump. It only reads from Supabase. The password goes to Docker through the environment, never on the command line.
+- `restore_drill.py` starts a throwaway `postgis/postgis:17-3.5` container on port 54323. It recreates Supabase's `extensions` schema (where PostGIS lives) and restores the dump. Then it compares every row count, runs a PostGIS query and deletes the container. It never touches Supabase, the dev database or the test database.
+- **Drill result, 1 Dec 2026:**
+  - Backup: 47 s, 46.7 MB, 29 tables and 851,346 rows.
+  - Restore: 50 s. All 29 row counts matched, and PostGIS measured 38,049 km of road.
+  - Recovery point: the last manual backup. Recovery time: under 5 minutes to a working copy.
+- **Not covered:**
+  - Photos in Supabase Storage. A restored report keeps its photo path, but the photo itself is not in the dump.
+  - Clerk accounts. Clerk holds them.
+
+To recover into a new Supabase project: enable PostGIS, pgcrypto and uuid-ossp in its `extensions` schema (Database → Extensions), then run `pg_restore --no-owner --no-privileges -d <new DATABASE_URL> <dump>` (from the `postgres:17` image, as in `backup_db.py`). Then point `server/.env` and the GitHub secrets at the new project.
+
+### 17.4 Load test
+
+`scripts/load_test.py` simulates 1, 10 and 25 officers at once against the localhost API on Supabase, 30 s per step. It sends GET requests only.
+- Each simulated officer opens a screen every second, cycling through: map roads, map hazards, the Perak Tengah priority list, the dashboard and the health check. That is far busier than a real officer.
+- Each simulated officer has its own address, so the per-person rate limits apply as in real use.
+
+Targets (spec NFR-02): map area queries under 500 ms; a district's priority ranking under 5 s. Figures are p95, the time 95% of requests beat. No request failed in any run.
+
+| Screen | 1 officer | 10 officers, before | 10 officers, after | 25 officers, after | Target |
+|---|---|---|---|---|---|
+| Map roads | 384 ms | 9.7 s | 537 ms | 1.8 s | 500 ms |
+| Map hazards | 254 ms | 3.1 s | 358 ms | 3.4 s | 500 ms |
+| Priority list (district) | 558 ms | 6.5 s | 827 ms | 2.2 s | 5 s |
+| Dashboard | 209 ms (median) | 35.7 s | 318 ms | 5.5 s | none |
+
+**What the test found:**
+- The dashboard's top 5 ranked every road in the state on every visit, about 1 s of database time each.
+- With 10 officers at once, those queries held all the database connections, and every other screen queued behind them.
+
+**The fix:**
+- The dashboard result is now shared by everyone with the same scope.
+- It is rebuilt as soon as any incident changes or an owner is confirmed, and at least once a minute (`DASHBOARD_TTL_S` in `api/v1/meta.py`).
+- When the cache is empty, one request rebuilds it and the others wait for that result.
+- Officers still see their own changes at once.
+
+**Limits:**
+- With 10 busy officers, every screen meets its target except map roads, which is close (537 ms against 500 ms).
+- With 25, the API stays up with no errors, but waits grow while the dashboard rebuilds.
+- The limit is the free Supabase database (shared CPU, 10 pooled connections) and the trip from the PC to Singapore.
+- To serve a whole state, move to Supabase Pro compute and run the API next to the database (§17.6).
+
+Raw results: `data/raw/load_test_<date>.csv`.
+
+### 17.5 Production sign-in
+
+`tests/test_production_auth.py` sets `APP_ENV=production` and `DEV_AUTH_ROLE=admin`. It checks that:
+- the bypass is ignored, and staff and admin endpoints return 401 without a Clerk token;
+- a malformed or fake token is refused;
+- job endpoints need the cron secret;
+- CORS only answers the frontend's origin.
+
+The API also logs a warning at start-up if `DEV_AUTH_ROLE` is set in production.
+
+### 17.6 Runbook
+
+| What happened | What to do |
+|---|---|
+| Admin banner or watchdog email: a job is late | Open Admin → Data sources and read the job's last error. Press **Run now**. If the error names an upstream service, check its status. A run that never started means GitHub skipped it: run "Data jobs" by hand in GitHub Actions. |
+| A job is stuck | Nothing: the next daily `cleanup` closes it. Run `cleanup` by hand to close it now. |
+| Data was deleted or damaged | Stop the API. Run `restore_drill.py --keep`, check the data on port 54323, then restore the dump into Supabase (§17.3). |
+| Supabase paused (free projects pause after 7 idle days) | Resume it in the Supabase dashboard. The daily `cleanup` job normally keeps it awake. |
+| A secret leaked (`.env`, a key in a screenshot) | Rotate it at its provider (Supabase, Clerk, Gemini, TomTom), update `server/.env` and the GitHub repository secrets, and restart the API. |
+| The app is slow with many users | Check the database CPU in the Supabase dashboard. Rerun `load_test.py` to compare with §17.4. |

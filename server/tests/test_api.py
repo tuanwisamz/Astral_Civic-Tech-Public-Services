@@ -560,6 +560,15 @@ def test_dashboard_counts_and_top_roads(api):
     assert body["top_roads"][0]["name"] == "Jalan Tambun"
 
 
+def test_dashboard_cache_drops_on_any_incident_change(api):
+    officer = api("officer", "A")
+    first = officer.get("/api/v1/dashboard/summary", params={"state": "A"}).json()
+    assert officer.get("/api/v1/dashboard/summary", params={"state": "A"}).json() == first  # served from cache
+    report(api("public"), hazard="SINKHOLE", severity=5, at=ON_TAMBUN)
+    after = api("officer", "A").get("/api/v1/dashboard/summary", params={"state": "A"}).json()
+    assert after["open_incidents"]["SINKHOLE"] == first["open_incidents"]["SINKHOLE"] + 1
+
+
 def test_export_csv(api):
     res = api("officer", "A").get("/api/v1/priority/export")
     assert res.status_code == 200 and res.text.splitlines()[0].startswith("rank,segment_id,road")
@@ -591,6 +600,69 @@ def test_rtvm_import_matches_route(api):
 def test_data_sources_lists_every_job(api):
     jobs = {j["job"] for j in api("admin").get("/api/v1/admin/data-sources").json()["jobs"]}
     assert {"weather", "warnings", "forecast", "news", "priority", "cleanup", "traffic", "flood"} <= jobs
+
+
+def test_data_sources_flag_stale_and_stuck_jobs(api):
+    asyncio.run(
+        sql("""
+        insert into job_runs (job, started_at, finished_at, status) values
+          ('news', now() - interval '20 hours', now() - interval '20 hours', 'OK'),
+          ('warnings', now() - interval '10 hours', now() - interval '10 hours', 'OK'),
+          ('weather', now() - interval '2 hours', now() - interval '2 hours', 'OK'),
+          ('weather', now() - interval '40 minutes', null, 'RUNNING')""")
+    )
+    jobs = {j["job"]: j for j in api("admin").get("/api/v1/admin/data-sources").json()["jobs"]}
+    assert jobs["news"]["stale"] and not jobs["warnings"]["stale"]  # 20 h > 16 h; 10 h < 16 h
+    assert jobs["weather"]["stuck"] and not jobs["weather"]["stale"]
+    assert jobs["forecast"]["stale"]  # never succeeded
+    assert not jobs["priority"]["stale"] and jobs["priority"]["stale_after_hours"] is None
+
+
+def test_cleanup_closes_runs_that_died(api):
+    asyncio.run(
+        sql("insert into job_runs (job, started_at, status) values ('news', now() - interval '40 minutes', 'RUNNING')")
+    )
+    res = api().post("/api/v1/internal/jobs/cleanup", headers={"X-Cron-Secret": "test-secret"})
+    assert res.status_code == 200
+    row = asyncio.run(sql("select status, error from job_runs where job = 'news'"))[0]
+    assert row["status"] == "ERROR" and row["error"].startswith("abandoned")
+
+
+def test_cron_retries_a_failing_job(api, monkeypatch):
+    from app import ingest
+
+    calls = []
+
+    async def flaky(session):
+        calls.append(1)
+        if len(calls) < 3:
+            raise RuntimeError("upstream down")
+        return ingest.JobResult(items=7)
+
+    monkeypatch.setitem(ingest.REGISTRY, "flaky", flaky)
+    monkeypatch.setattr(ingest, "RETRY_WAITS_S", (0, 0))
+    body = api().post("/api/v1/internal/jobs/flaky", headers={"X-Cron-Secret": "test-secret"}).json()
+    assert body["status"] == "OK" and body["attempts"] == 3 and body["items"] == 7
+    runs = asyncio.run(sql("select status from job_runs where job = 'flaky' order by id"))
+    assert [r["status"] for r in runs] == ["ERROR", "ERROR", "OK"]
+    # the Admin button tries once
+    calls.clear()
+    once = api("admin").post("/api/v1/admin/jobs/flaky").json()
+    assert once["status"] == "ERROR" and once["attempts"] == 1
+
+
+def test_job_schedule_matches_the_cron_workflow():
+    import re
+    from pathlib import Path
+
+    from app.ingest.schedule import STALE_AFTER_HOURS, UNSCHEDULED
+
+    yml = (Path(__file__).resolve().parents[2] / ".github" / "workflows" / "cron-jobs.yml").read_text(encoding="utf-8")
+    scheduled = {j for line in re.findall(r'jobs=([a-z ]+)" >>', yml) for j in line.split()}
+    assert scheduled == set(STALE_AFTER_HOURS)
+    from app import ingest
+
+    assert set(ingest.REGISTRY) == set(STALE_AFTER_HOURS) | UNSCHEDULED
 
 
 # --- AI guardrails (T7.1, T7.2) -----------------------------------------------------------

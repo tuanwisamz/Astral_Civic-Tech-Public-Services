@@ -363,6 +363,13 @@
     "lastRun": "Last run {{when}}, {{items}} items",
     "neverRun": "Not run yet",
     "runNow": "Run now",
+    "late": "Late",
+    "stuck": "Stuck",
+    "lateAfter": "Late after {{hours}} h without a successful run",
+    "manual": "Run by hand",
+    "staleTitle": "Some data is out of date",
+    "staleBody": "These jobs have not succeeded for longer than usual: {{jobs}}. The last error is in the list below. Press Run now to try again.",
+    "stuckBody": "These jobs started over 30 minutes ago and never finished: {{jobs}}. The daily clean-up closes them.",
     "quota": {
       "tomtom_today": "TomTom calls today",
       "open_meteo_today": "Open-Meteo calls today",

@@ -4,6 +4,7 @@ GitHub Actions calls POST /internal/jobs/{name} (cron-jobs.yml). Training and pr
 in GitHub Actions directly instead (plan D2), so they aren't here.
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,9 @@ class JobResult:
     note: str | None = None
 
 
+RETRY_WAITS_S = (30, 120)  # between tries 1-2 and 2-3: rides out a brief upstream outage
+STUCK_MINUTES = 30  # a run still RUNNING after this is dead (the GitHub job times out at 20)
+
 JobFn = Callable[[AsyncSession], Awaitable[JobResult]]
 REGISTRY: dict[str, JobFn] = {}
 
@@ -34,7 +38,20 @@ def job(name: str):
     return register
 
 
-async def run(session: AsyncSession, name: str) -> dict:
+async def run(session: AsyncSession, name: str, attempts: int = 1) -> dict:
+    """Run a job, trying up to `attempts` times. Each try records its own job_runs row, so the
+    Admin page shows every failure. The cron path uses 3 tries; the Admin button uses 1."""
+    for attempt in range(1, attempts + 1):
+        result = await _run_once(session, name)
+        if result["status"] == "OK" or attempt == attempts:
+            return {**result, "attempts": attempt}
+        wait = RETRY_WAITS_S[min(attempt, len(RETRY_WAITS_S)) - 1]
+        log.warning("job %s failed (try %d of %d); retrying in %d s", name, attempt, attempts, wait)
+        await asyncio.sleep(wait)
+    raise AssertionError("unreachable")
+
+
+async def _run_once(session: AsyncSession, name: str) -> dict:
     fn = REGISTRY[name]
     run_id = (
         await session.execute(

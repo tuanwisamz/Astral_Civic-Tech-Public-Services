@@ -94,7 +94,10 @@ def api(monkeypatch, database):
     for k, v in {**BLANK, "APP_ENV": "test", "DATABASE_URL": database}.items():
         monkeypatch.setenv(k, v)
 
+    from app.api.v1 import meta
     from app.services import storage
+
+    meta.DASHBOARD_CACHE.clear()  # incident_events ids restart after each reset
 
     async def no_upload(path, data, content_type):  # photo storage is Supabase: blanked out like the rest
         return None

@@ -1,4 +1,5 @@
 """Run one scheduled job locally, the same way the cron endpoint does (job_runs is recorded).
+A failed job is tried up to 3 times (30 s, then 120 s apart).
 
     .venv\\Scripts\\python scripts\\run_job.py weather|warnings|forecast|flood|news|traffic|priority|cleanup
 """
@@ -16,7 +17,7 @@ from app.ingest import maintenance, news, weather  # noqa: F401  (registers the 
 async def main(name: str) -> None:
     db.get_engine()
     async with db._sessionmaker() as session:
-        result = await ingest.run(session, name)
+        result = await ingest.run(session, name, attempts=3)
     print(json.dumps(result, indent=2, default=str))
     if result["status"] != "OK":
         sys.exit(1)  # so a failed job shows as failed in GitHub Actions

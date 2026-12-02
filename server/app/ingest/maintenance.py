@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import db
 from app.core.config import get_settings
-from app.ingest import JobResult, job
+from app.ingest import STUCK_MINUTES, JobResult, job
 from app.queries import priority as ranking
 from app.services import storage, usage
 
@@ -31,8 +31,8 @@ async def priority(session: AsyncSession) -> JobResult:
 
 @job("cleanup")
 async def cleanup(session: AsyncSession) -> JobResult:
-    """Delete photos whose analysis never became a report (plan §6), and prune old snapshots.
-    Also keeps the free Supabase project from pausing (spec §11)."""
+    """Delete photos whose analysis never became a report (plan §6), and prune old snapshots, and
+    closes job runs that died mid-way. Also keeps the free Supabase project from pausing (spec §11)."""
     stale = await db.rows(
         session,
         """
@@ -45,6 +45,11 @@ async def cleanup(session: AsyncSession) -> JobResult:
     )
     await session.execute(text("delete from usage_daily where day < current_date - 60"))
     await session.execute(text("delete from capture_tokens where issued_at < now() - interval '1 day'"))  # U3a
+    await session.execute(  # a run killed mid-way (timeout, crash) would otherwise look alive forever
+        text(f"""
+        update job_runs set status = 'ERROR', finished_at = now(), error = 'abandoned: still RUNNING after {STUCK_MINUTES} min'
+        where status = 'RUNNING' and started_at < now() - interval '{STUCK_MINUTES} minutes'""")
+    )
     await session.commit()
     return JobResult(items=len(stale))
 

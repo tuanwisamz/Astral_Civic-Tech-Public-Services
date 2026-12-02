@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +16,18 @@ from app.services.domain import HAZARDS, RISK_LEVELS, STATES
 from app.services.sla import SLA_RULES
 
 router = APIRouter(tags=["meta"])
+
+# Dashboard cache (judge point 6, load test in architechture.md §17). The top-5 ranks every road
+# in the state, about 1 s on the free database; ten officers opening the dashboard at once
+# queued every other request behind it. People with the same scope share one answer. It is
+# thrown away when any incident changes (every write adds an incident_events row) or an owner
+# is confirmed or corrected, and after 60 s at most for job data (predictions, warnings).
+DASHBOARD_TTL_S = 60
+DASHBOARD_CACHE: dict[tuple, tuple[float, tuple, dict]] = {}
+_DASHBOARD_LOCKS: dict[tuple, asyncio.Lock] = {}
+CHANGE_MARK_SQL = """
+    select (select max(id) from incident_events) as events,
+           (select max(created_at) from jurisdiction_overrides) as owners"""
 
 
 @router.get("/health")
@@ -88,6 +103,20 @@ async def dashboard_summary(
 ):
     """KPIs and the top 5 roads (architechture.md §4.5), within the person's scope and the one they picked."""
     sc = await scope.for_user(session, user)
+    key = (sc.sql, tuple(sorted(sc.params.items())), state, district)
+    mark = tuple((await db.row(session, CHANGE_MARK_SQL)).values())
+    async with _DASHBOARD_LOCKS.setdefault(key, asyncio.Lock()):  # one rebuild per scope at a time
+        hit = DASHBOARD_CACHE.get(key)
+        if hit and hit[0] > time.monotonic() and hit[1] == mark:
+            return hit[2]
+        body = await _dashboard(session, sc, state, district)
+        if len(DASHBOARD_CACHE) > 500:  # scopes are few; this only guards against odd query strings
+            DASHBOARD_CACHE.clear()
+        DASHBOARD_CACHE[key] = (time.monotonic() + DASHBOARD_TTL_S, mark, body)
+        return body
+
+
+async def _dashboard(session: AsyncSession, sc: scope.Scope, state: str | None, district: str | None) -> dict:
     req_sql, req_params = scope.requested(state, district)
     params = {**sc.params, **req_params}
     counts = await db.row(

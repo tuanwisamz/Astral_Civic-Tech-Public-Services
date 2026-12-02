@@ -1,0 +1,29 @@
+# Job watchdog (judge point 6, architechture.md §17). Fails when a data job is stale or stuck,
+# so GitHub emails the repo owner. Read-only: it never runs or changes a job.
+# A failed scheduled run is emailed to the person who last changed this file; check
+# GitHub Settings > Notifications > Actions ("Only notify for failed workflows").
+# Needs the repository secret DATABASE_URL (same as cron-jobs.yml).
+name: Job watchdog
+
+on:
+  schedule:
+    - cron: "45 */3 * * *"   # every 3 h, after the hourly jobs at :15 have finished
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+      - run: pip install -r server/requirements.txt
+      - name: Check the data jobs
+        env:
+          APP_ENV: production
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/check_jobs.py

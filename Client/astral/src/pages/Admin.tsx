@@ -125,7 +125,10 @@ export default function Admin() {
 }
 
 interface Sources {
-  jobs: { job: string; last_run: string | null; status: string; items: number; quota_used: number; error: string | null }[]
+  jobs: {
+    job: string; last_run: string | null; status: string; items: number; quota_used: number; error: string | null
+    stale_after_hours: number | null; last_ok: string | null; stale: boolean; stuck: boolean
+  }[]
   quotas: Record<string, { used: number; limit: number | string }>
 }
 
@@ -148,6 +151,7 @@ function DataSources() {
       {q.isError && <div className="mt-4"><ErrorBox error={q.error} onRetry={() => q.refetch()} /></div>}
       {q.data && (
         <>
+          <JobAlerts jobs={q.data.jobs} />
           <dl className="mt-4 flex flex-wrap gap-8">
             {Object.entries(q.data.quotas).map(([k, v]) => (
               <div key={k} className="flex flex-col">
@@ -162,9 +166,13 @@ function DataSources() {
             {q.data.jobs.map((j) => (
               <li key={j.job} className="grid gap-2 border-b border-hairline px-4 py-3 last:border-b-0 md:grid-cols-[9rem_6rem_minmax(0,1fr)_auto] md:items-center">
                 <span className="font-semibold">{t(`admin.jobs.${j.job}`, { defaultValue: j.job })}</span>
-                <span className={j.status === 'ERROR' ? 'font-semibold text-overdue' : j.status === 'OK' ? '' : 'text-road'}>{t(`admin.jobStatus.${j.status}`, { defaultValue: j.status })}</span>
+                <span className={j.status === 'ERROR' || j.stale || j.stuck ? 'font-semibold text-overdue' : j.status === 'OK' ? '' : 'text-road'}>
+                  {t(`admin.jobStatus.${j.status}`, { defaultValue: j.status })}
+                  {(j.stale || j.stuck) && <span className="block text-sm">{t(j.stuck ? 'admin.stuck' : 'admin.late')}</span>}
+                </span>
                 <span className="text-sm text-road">
                   {j.last_run ? t('admin.lastRun', { when: formatRelative(j.last_run), items: j.items }) : t('admin.neverRun')}
+                  <span className="block">{j.stale_after_hours ? t('admin.lateAfter', { hours: j.stale_after_hours }) : t('admin.manual')}</span>
                   {j.error && <span className="block break-words">{j.error}</span>}
                 </span>
                 <Button onClick={() => run.mutate(j.job)} disabled={run.isPending}>{t('admin.runNow')}</Button>
@@ -174,6 +182,23 @@ function DataSources() {
         </>
       )}
     </section>
+  )
+}
+
+/** Jobs that have stopped, or died mid-way (judge point 6). GitHub also emails the
+ *  repo owner when this happens (job-watchdog.yml). */
+function JobAlerts({ jobs }: { jobs: Sources['jobs'] }) {
+  const { t } = useTranslation()
+  const name = (job: string) => t(`admin.jobs.${job}`, { defaultValue: job })
+  const stale = jobs.filter((j) => j.stale && !j.stuck).map((j) => name(j.job))
+  const stuck = jobs.filter((j) => j.stuck).map((j) => name(j.job))
+  if (!stale.length && !stuck.length) return null
+  return (
+    <div role="alert" className="mt-4 border-l-4 border-overdue bg-kerb p-4 text-sm">
+      <p className="font-semibold">{t('admin.staleTitle')}</p>
+      {stale.length > 0 && <p className="mt-1">{t('admin.staleBody', { jobs: stale.join(', ') })}</p>}
+      {stuck.length > 0 && <p className="mt-1">{t('admin.stuckBody', { jobs: stuck.join(', ') })}</p>}
+    </div>
   )
 }
 

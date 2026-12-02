@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.errors import ApiError
 from app.ingest import maintenance, news, weather  # noqa: F401  (registers the jobs)
+from app.ingest.schedule import job_health
 from app.queries import priority as ranking
 from app.queries.incidents import iso
 from app.services import clerk, scope, usage
@@ -464,9 +465,11 @@ async def data_sources(_: CurrentUser = Depends(require_role("admin")), session:
         from job_runs order by job, id desc""",
     )
     by_job = {r["job"]: r for r in last}
+    health = {h["job"]: h for h in await job_health(session)}
     jobs = []
     for name in sorted(ingest.REGISTRY):
         r = by_job.get(name)
+        h = health[name]
         jobs.append(
             {
                 "job": name,
@@ -475,6 +478,10 @@ async def data_sources(_: CurrentUser = Depends(require_role("admin")), session:
                 "items": r["items"] if r else 0,
                 "quota_used": r["quota_used"] if r else 0,
                 "error": r["error"] if r else None,
+                "stale_after_hours": h["stale_after_hours"],
+                "last_ok": iso(h["last_ok"]),
+                "stale": h["stale"],
+                "stuck": h["stuck"],
             }
         )
     quotas = {}
@@ -490,7 +497,7 @@ async def data_sources(_: CurrentUser = Depends(require_role("admin")), session:
 async def run_job(name: str, session: AsyncSession = Depends(get_session)):
     if name not in ingest.REGISTRY:
         raise ApiError(404, "NOT_FOUND", f"Unknown job {name}. Known: {', '.join(sorted(ingest.REGISTRY))}")
-    result = await ingest.run(session, name)
+    result = await ingest.run(session, name, attempts=3)
     if result["status"] != "OK":
         raise ApiError(503, "UPSTREAM_UNAVAILABLE", f"Job {name} failed", result)
     return result

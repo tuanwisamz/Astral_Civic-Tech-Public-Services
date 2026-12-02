@@ -7,9 +7,9 @@ name: Data jobs
 
 on:
   schedule:
-    - cron: "0 */3 * * *"   # warnings, every 3 h
-    - cron: "0 22 * * *"    # forecast, 06:00 MYT
-    - cron: "0 21 * * *"    # weather, 05:00 MYT
+    - cron: "40 */3 * * *"  # warnings, every 3 h (off the hour: GitHub drops more runs at :00)
+    - cron: "40 21 * * *"   # forecast, 05:40 MYT
+    - cron: "40 20 * * *"   # weather, 04:40 MYT
     - cron: "15 * * * *"    # news, traffic and flood, hourly
     - cron: "30 20 * * *"   # cleanup, 04:30 MYT (also keeps Supabase awake)
   workflow_dispatch:
@@ -32,9 +32,9 @@ jobs:
         id: pick
         run: |
           case "${{ github.event.schedule }}" in
-            "0 */3 * * *")  echo "jobs=warnings" >> "$GITHUB_OUTPUT" ;;
-            "0 22 * * *")   echo "jobs=forecast" >> "$GITHUB_OUTPUT" ;;
-            "0 21 * * *")   echo "jobs=weather" >> "$GITHUB_OUTPUT" ;;
+            "40 */3 * * *") echo "jobs=warnings" >> "$GITHUB_OUTPUT" ;;
+            "40 21 * * *")  echo "jobs=forecast" >> "$GITHUB_OUTPUT" ;;
+            "40 20 * * *")  echo "jobs=weather" >> "$GITHUB_OUTPUT" ;;
             "15 * * * *")   echo "jobs=news traffic flood" >> "$GITHUB_OUTPUT" ;;
             "30 20 * * *")  echo "jobs=cleanup" >> "$GITHUB_OUTPUT" ;;
             *)              echo "jobs=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
