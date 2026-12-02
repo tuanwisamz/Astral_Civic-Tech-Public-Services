@@ -1,0 +1,5 @@
+{
+  // The loader scripts put server/ on sys.path at run time (scripts/common.py),
+  // so tell Pylance to resolve `app.*` imports from there too.
+  "python.analysis.extraPaths": ["server"]
+}

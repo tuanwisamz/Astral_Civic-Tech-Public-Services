@@ -1,0 +1,123 @@
+{
+  "version": 5,
+  "links": [],
+  "fileMap": [
+    [
+      "user-testing",
+      "docs/user-testing.md"
+    ],
+    [
+      "spec",
+      "docs/spec.md"
+    ],
+    [
+      "spec-api",
+      "docs/spec-api.md"
+    ],
+    [
+      "poster",
+      "docs/poster.md"
+    ],
+    [
+      "changes",
+      "docs/changes.md"
+    ],
+    [
+      "architechture",
+      "docs/architechture.md"
+    ],
+    [
+      "about",
+      "docs/about.md"
+    ]
+  ],
+  "fileDisplayMap": [
+    [
+      "docs/user-testing.md",
+      "User testing kit"
+    ],
+    [
+      "docs/spec.md",
+      "Smart Analysis Road — Product Specification"
+    ],
+    [
+      "docs/spec-api.md",
+      "Smart Analysis Road — API Specification v1"
+    ],
+    [
+      "docs/poster.md",
+      "Poster content: Smart Analysis Road (A1)"
+    ],
+    [
+      "docs/changes.md",
+      "changes"
+    ],
+    [
+      "docs/architechture.md",
+      "Smart Analysis Road — Architecture"
+    ],
+    [
+      "docs/about.md",
+      "About Smart Analysis Road"
+    ]
+  ],
+  "fileMetadataMap": [
+    [
+      "docs/user-testing.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "For the students running a test session. It follows spec §9.4 and answers judge point 5: test with r..."
+      }
+    ],
+    [
+      "docs/poster.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "Layout: title band across the top, then three columns, then a footer band. Keep each bullet to one l..."
+      }
+    ],
+    [
+      "docs/changes.md",
+      {
+        "path": "/docs",
+        "tags": []
+      }
+    ],
+    [
+      "docs/architechture.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "- React + Vite + Tailwind (TypeScript) - Map: Leaflet + react-leaflet, OpenStreetMap tiles (dev) or ..."
+      }
+    ],
+    [
+      "docs/spec-api.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "- Base URL: {APIBASE}/api/v1 - Format: JSON (GeoJSON for map endpoints) - Interactive docs: /docs (F..."
+      }
+    ],
+    [
+      "docs/spec.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "Version: 1.1 (Hackathon) · Date: 19 Oct 2026 · Scope: Peninsular Malaysia · Type: Software-only, zer..."
+      }
+    ],
+    [
+      "docs/about.md",
+      {
+        "path": "/docs",
+        "tags": [],
+        "preview": "Smart Analysis Road helps road authorities in Perak decide which road to fix first, and shows who is..."
+      }
+    ]
+  ],
+  "tagMap": [],
+  "propertyMap": []
+}

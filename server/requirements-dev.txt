@@ -1,4 +1,6 @@
 -r requirements.txt
+# The ML tests (test_ml_split, test_estimates) import numpy, pandas and scikit-learn.
+-r requirements-ml.txt
 pytest==9.1.1
 pytest-asyncio==1.4.0
 ruff==0.17.1
