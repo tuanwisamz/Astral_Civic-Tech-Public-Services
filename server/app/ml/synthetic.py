@@ -1,4 +1,7 @@
-"""Synthetic demo data (T1.8, architechture.md §16): 12 months of incidents and 3 years of
+"""RETIRED: the app runs on real Perak data only, with no demo data. Kept for offline testing of
+the pipeline; it refuses to run without --allow-demo, so demo rows can't come back by accident.
+
+Synthetic demo data (T1.8, architechture.md §16): 12 months of incidents and 3 years of
 accidents on real pilot segments (around UTP Seri Iskandar, Kinta, Kuala Lumpur), with
 seasonality and geology.
 
@@ -9,7 +12,7 @@ Rules from the plan:
 - Every row is_synthetic; a rerun replaces only synthetic rows.
 - The M0 demo storyline is planted on top (see plant_storyline).
 
-    .venv\\Scripts\\python -m app.ml.synthetic          (from server/)
+    .venv\\Scripts\\python -m app.ml.synthetic --allow-demo   (from server/; a test database only)
 """
 
 import uuid
@@ -452,4 +455,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import sys
+
+    if "--allow-demo" not in sys.argv:
+        sys.exit("Demo data is retired: the app runs on real Perak data. Use --allow-demo only on a test database.")
     main()

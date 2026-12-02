@@ -25,6 +25,8 @@ router = APIRouter(tags=["predictions", "admin", "internal"])
 SCOPED_ROLES = ("officer", "viewer")
 RTVM_COLUMNS = ["station_id", "route_ref", "state_code", "lat", "lng", "year", "adt", "heavy_pct"]
 RTVM_MATCH_M = 1000
+ACCIDENT_COLUMNS = ["date", "lat", "lng", "deaths", "injuries", "source_ref"]
+ACCIDENT_MATCH_M = 200
 
 
 class UserPatch(BaseModel):
@@ -103,7 +105,9 @@ async def segment_predictions(
         session,
         """
         select p.hazard_type, p.horizon_days, round(p.probability::numeric, 3)::float as probability, p.risk_level,
-               expand_factors(p.top_factors) as top_factors, p.model_version, p.generated_at, coalesce(mv.synthetic_share, 1) >= 0.5 as trained_on_demo_data
+               expand_factors(p.top_factors) as top_factors, p.model_version, p.generated_at,
+               coalesce(mv.synthetic_share, 0) >= 0.5 as trained_on_demo_data,
+               p.model_version like '%-rules-%' as relative
         from predictions p left join model_versions mv on mv.version = p.model_version
         where p.segment_id = :sid order by p.hazard_type, p.horizon_days""",
         sid=segment_id,
@@ -449,6 +453,66 @@ async def import_rtvm(
             unmatched.append({"station_id": r.get("station_id"), "reason": "no segment on this route within 1 km"})
     await session.commit()
     return {"rows": len(rows), "matched_segments": matched, "unmatched": unmatched}
+
+
+# --- accident import (police records) ------------------------------------------------------
+
+
+@router.post("/admin/import/accidents")
+async def import_accidents(
+    file: UploadFile = File(...),
+    _: CurrentUser = Depends(require_role("admin")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Road crashes from police (PDRM) or MIROS records: one row per crash, snapped to the nearest
+    Perak road within 200 m. They feed the safety score (3 years). A rerun with the same
+    source_ref replaces nothing: rows already imported under that reference are skipped."""
+    raw = (await file.read()).decode("utf-8-sig")
+    reader = csv.DictReader(io.StringIO(raw))
+    if reader.fieldnames is None or set(ACCIDENT_COLUMNS) - set(reader.fieldnames):
+        raise ApiError(422, "VALIDATION_ERROR", f"CSV needs the columns: {', '.join(ACCIDENT_COLUMNS)}")
+    rows = list(reader)
+    matched, skipped, unmatched = 0, 0, []
+    for n, r in enumerate(rows, start=2):  # row 1 is the header
+        try:
+            day = date.fromisoformat(r["date"].strip())
+            lat, lng = float(r["lat"]), float(r["lng"])
+            deaths, injuries = int(float(r["deaths"] or 0)), int(float(r["injuries"] or 0))
+        except ValueError:
+            unmatched.append({"row": n, "source_ref": r.get("source_ref"), "reason": "bad date or number"})
+            continue
+        ref = (r.get("source_ref") or "").strip() or None
+        if ref and await db.scalar(session, "select 1 from accidents where source_url = :ref", ref=ref):
+            skipped += 1
+            continue
+        created = await db.scalar(
+            session,
+            """
+            with pt as (select ST_SetSRID(ST_Point(:lng, :lat), 4326) as g),
+            target as (
+                select s.id from road_segments s, pt
+                where ST_DWithin(s.geom::geography, pt.g::geography, :m)
+                order by s.geom <-> pt.g limit 1)
+            insert into accidents (segment_id, occurred_on, deaths, injuries, source, source_url, geom)
+            select target.id, :day, :deaths, :injuries, 'POLICE', :ref, pt.g from target, pt
+            returning id""",
+            lat=lat,
+            lng=lng,
+            m=ACCIDENT_MATCH_M,
+            day=day,
+            deaths=deaths,
+            injuries=injuries,
+            ref=ref,
+        )
+        if created:
+            matched += 1
+        else:
+            unmatched.append({"row": n, "source_ref": ref, "reason": "no Perak road within 200 m"})
+    await session.commit()
+    if matched:
+        await session.execute(text("refresh materialized view concurrently segment_components"))
+        await session.commit()
+    return {"rows": len(rows), "imported": matched, "already_imported": skipped, "unmatched": unmatched}
 
 
 # --- data sources and jobs (T5.6) -----------------------------------------------------------

@@ -156,7 +156,7 @@ async def analysis(
         session,
         """
         select hazard_type, horizon_days, round(probability::numeric, 3)::float as probability, risk_level,
-               expand_factors(top_factors) as top_factors
+               expand_factors(top_factors) as top_factors, model_version like '%-rules-%' as relative
         from predictions where segment_id = :sid order by hazard_type, horizon_days""",
         sid=segment_id,
     )
@@ -187,7 +187,7 @@ async def analysis(
             "adt": seg["adt"],
             "heavy_pct": float(seg["heavy_pct"]) if seg["heavy_pct"] is not None else None,
             "adt_source": seg["adt_source"],
-            "estimated": seg["adt_source"] == "CLASS_DEFAULT",
+            "estimated": not (seg["adt_source"] or "").startswith("RTVM"),  # only a census count is measured
             "congestion_series": congestion,
         },
         "natural_events": {

@@ -158,7 +158,8 @@ async def map_predictions(
         session,
         f"""
         with q as (
-            select p.*, s.name, s.geom, coalesce(mv.synthetic_share, 1) >= 0.5 as demo
+            select p.*, s.name, s.geom, coalesce(mv.synthetic_share, 0) >= 0.5 as demo,
+                   p.model_version like '%-rules-%' as relative
             from predictions p
             join road_segments s on s.id = p.segment_id
             left join model_versions mv on mv.version = p.model_version
@@ -171,7 +172,7 @@ async def map_predictions(
             'properties', json_build_object(
                 'segment_id', segment_id, 'name', name, 'hazard_type', hazard_type, 'horizon_days', horizon_days,
                 'probability', round(probability::numeric, 3), 'risk_level', risk_level, 'top_factors', expand_factors(top_factors),
-                'model_version', model_version, 'trained_on_demo_data', demo)
+                'model_version', model_version, 'trained_on_demo_data', demo, 'relative', relative)
         )), '[]'::json))::text
         from q""",
         **params,

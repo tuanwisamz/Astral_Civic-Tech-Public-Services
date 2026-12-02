@@ -53,12 +53,16 @@ def summary(r: dict) -> dict:
     }
 
 
+COVERED_STATE = "A"  # the project covers Perak only (its road network is Perak's)
+
+
 async def in_coverage(session: AsyncSession, lat: float, lng: float) -> bool:
     return bool(
         await db.scalar(
             session,
-            "select exists(select 1 from states where geom is not null and "
+            "select exists(select 1 from states where code = :state and geom is not null and "
             "ST_Intersects(geom, ST_SetSRID(ST_Point(:lng, :lat), 4326)))",
+            state=COVERED_STATE,
             lat=lat,
             lng=lng,
         )
@@ -69,7 +73,7 @@ async def nearest(session: AsyncSession, lat: float, lng: float) -> tuple[dict, 
     """Nearest segment by KNN on the GiST index, then the true distance in metres.
     Raises OUTSIDE_COVERAGE or NOT_ON_ROAD (spec FR-REP-02)."""
     if not await in_coverage(session, lat, lng):
-        raise ApiError(422, "OUTSIDE_COVERAGE", "This location is outside Peninsular Malaysia")
+        raise ApiError(422, "OUTSIDE_COVERAGE", "This location is outside Perak")
     found = await db.row(
         session,
         f"""

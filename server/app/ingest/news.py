@@ -1,12 +1,14 @@
 """News job (T5.3, architechture.md §8.1): RSS → keyword filter → Gemini extraction → geocode →
-snap to a road → unverified NEWS incident or accident record. Only the title, URL and extracted
-fields are stored, never the article text. Every result waits for an officer to verify it."""
+snap to a road → unverified NEWS incident or accident record. Perak only: the searches name
+Perak and its towns, Gemini is told to keep only Perak items, and only Perak roads are loaded to
+snap to. Only the title, URL and extracted fields are stored, never the article text. Every
+result waits for an officer to verify it."""
 
 import asyncio
 import calendar
 import logging
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from urllib.parse import quote_plus
 
@@ -25,18 +27,26 @@ from app.services import gemini, usage
 
 log = logging.getLogger(__name__)
 
+# (query, language, kind). kind "hazard" or "crash": the backfill reads crashes further back.
 QUERIES = [
-    ("jalan berlubang", "ms"),
-    ("lubang jalan", "ms"),
-    ("pokok tumbang jalan", "ms"),
-    ("lubang benam", "ms"),
-    ("tanah mendap jalan", "ms"),
-    ("kemalangan maut", "ms"),
-    ("pothole road Malaysia", "en"),
-    ("fallen tree road Malaysia", "en"),
-    ("sinkhole Malaysia", "en"),
-    ("fatal crash Malaysia road", "en"),
+    ("jalan berlubang Perak", "ms", "hazard"),
+    ("jalan berlubang Ipoh", "ms", "hazard"),
+    ("jalan berlubang Taiping", "ms", "hazard"),
+    ("lubang jalan Perak", "ms", "hazard"),
+    ("pokok tumbang Perak", "ms", "hazard"),
+    ("pokok tumbang Ipoh", "ms", "hazard"),
+    ("lubang benam Perak", "ms", "hazard"),
+    ("tanah mendap Perak", "ms", "hazard"),
+    ("pothole Perak", "en", "hazard"),
+    ("pothole Ipoh", "en", "hazard"),
+    ("fallen tree Perak road", "en", "hazard"),
+    ("sinkhole Perak", "en", "hazard"),
+    ("kemalangan maut Perak", "ms", "crash"),
+    ("kemalangan Ipoh", "ms", "crash"),
+    ("kemalangan Taiping", "ms", "crash"),
+    ("fatal crash Perak", "en", "crash"),
 ]
+PERAK = "Perak"
 KEYWORDS = re.compile(
     r"berlubang|lubang jalan|pokok tumbang|lubang benam|tanah mendap|kemalangan|pothole|"
     r"fallen tree|tree fell|sinkhole|crash|accident|collision|maut",
@@ -49,7 +59,7 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 
 class NewsExtraction(BaseModel):
     relevant: bool = Field(
-        description="True if the item reports a specific road hazard or road accident in Peninsular Malaysia"
+        description="True if the item reports a specific road hazard or road accident in Perak, Malaysia"
     )
     hazard_type: Literal["POTHOLE", "FALLEN_TREE", "SINKHOLE"] | None = None
     is_accident: bool = False
@@ -68,7 +78,8 @@ class NewsExtraction(BaseModel):
 PROMPT = """Extract road-hazard facts from this Malaysian news item (Malay or English).
 Only the title and summary are given. Report a hazard only if it is a pothole, fallen tree or
 sinkhole on or beside a specific road. Report an accident if a road crash is described, with
-deaths and injuries as numbers. Never output anyone's name. If unsure, set relevant to false.
+deaths and injuries as numbers. Only places in the state of Perak count: anywhere else, set
+relevant to false. Never output anyone's name. If unsure, set relevant to false.
 
 Title: {title}
 Summary: {summary}"""
@@ -131,11 +142,16 @@ def client() -> httpx.AsyncClient:
 
 
 async def candidates(
-    session: AsyncSession, http: httpx.AsyncClient, window: tuple[date, date] | None = None
+    session: AsyncSession,
+    http: httpx.AsyncClient,
+    window: tuple[date, date] | None = None,
+    kinds: tuple[str, ...] = ("hazard", "crash"),
 ) -> list[tuple[str, dict]]:
-    """Keyword-matching items from every query's feed that no run has looked at yet."""
+    """Keyword-matching items from the feeds of the given kinds that no run has looked at yet."""
     found: dict[str, dict] = {}
-    for q, lang in QUERIES:
+    for q, lang, kind in QUERIES:
+        if kind not in kinds:
+            continue
         r = await http.get(_feed_url(q, lang, window))
         for e in feedparser.parse(r.text).entries:
             title, summary = e.get("title", ""), re.sub(r"<[^>]+>", " ", e.get("summary", ""))
@@ -165,8 +181,10 @@ async def extract(session: AsyncSession, http: httpx.AsyncClient, item: dict) ->
     )
     if not (ex.relevant and (ex.hazard_type or (ex.is_accident and (ex.deaths or ex.injuries)))):
         return ex, None
-    query = ", ".join(p for p in (ex.road_name or ex.route_ref, ex.town, ex.state, "Malaysia") if p)
-    point = await _geocode(session, http, query) if query != "Malaysia" else None
+    if ex.state and PERAK.lower() not in ex.state.lower():
+        return ex, None  # outside Perak: kept as NEEDS_REVIEW, never on the map
+    query = ", ".join(p for p in (ex.road_name or ex.route_ref, ex.town, PERAK, "Malaysia") if p)
+    point = await _geocode(session, http, query) if query != f"{PERAK}, Malaysia" else None
     return ex, (await _snap(session, *point) if point else None)
 
 
@@ -189,6 +207,60 @@ async def record(session: AsyncSession, url: str, item: dict, extracted: dict | 
     )
 
 
+HISTORY_DAYS = 30  # a backfilled hazard older than this is recorded as past (RESOLVED), not open
+
+
+async def save(
+    session: AsyncSession, url: str, item: dict, ex: NewsExtraction, seg: dict, *, backfill: bool = False
+) -> tuple[str | None, str | None]:
+    """Turn a snapped news item into an incident and/or an accident. Returns their ids.
+
+    The hourly job merges a hazard into an open one nearby. The backfill doesn't: its hazards
+    are past events, and those older than HISTORY_DAYS are recorded as RESOLVED, so they count
+    as history and repeat potholes but not as open hazards."""
+    incident_id = accident_id = None
+    reported = item["published"] or datetime.now(UTC)
+    if ex.hazard_type:
+        dup = None if backfill else await incidents.find_duplicate(session, ex.hazard_type, seg["slat"], seg["slng"])
+        if dup:
+            await incidents.confirm(session, dup, None)
+            incident_id = dup["id"]
+        else:
+            old = backfill and reported < datetime.now(UTC) - timedelta(days=HISTORY_DAYS)
+            created = await incidents.create(
+                session,
+                hazard_type=ex.hazard_type,
+                severity=ex.severity,
+                lat=seg["slat"],
+                lng=seg["slng"],
+                segment=seg,
+                source="NEWS",
+                actor=None,
+                source_url=url,
+                description=item["title"][:300],
+                confidence=ex.confidence,
+                reported_at=reported,
+                status="RESOLVED" if old else "REPORTED",
+            )
+            incident_id = created["id"]
+    if ex.is_accident and (ex.deaths or ex.injuries):
+        accident_id = await db.scalar(
+            session,
+            """
+            insert into accidents (segment_id, occurred_on, deaths, injuries, source, source_url, geom)
+            values (:sid, :on, :d, :i, 'NEWS', :url, ST_SetSRID(ST_Point(:lng, :lat), 4326))
+            returning id::text""",
+            sid=seg["segment_id"],
+            on=event_day(ex.event_date, item["published"]),
+            d=ex.deaths,
+            i=ex.injuries,
+            url=url,
+            lng=seg["slng"],
+            lat=seg["slat"],
+        )
+    return incident_id, accident_id
+
+
 @job("news")
 async def news(session: AsyncSession) -> JobResult:
     settings = get_settings()
@@ -205,42 +277,7 @@ async def news(session: AsyncSession) -> JobResult:
                     status = "NEEDS_REVIEW"
                     if seg:
                         status = "LINKED"
-                        if ex.hazard_type:
-                            dup = await incidents.find_duplicate(session, ex.hazard_type, seg["slat"], seg["slng"])
-                            if dup:
-                                await incidents.confirm(session, dup, None)
-                                incident_id = dup["id"]
-                            else:
-                                created = await incidents.create(
-                                    session,
-                                    hazard_type=ex.hazard_type,
-                                    severity=ex.severity,
-                                    lat=seg["slat"],
-                                    lng=seg["slng"],
-                                    segment=seg,
-                                    source="NEWS",
-                                    actor=None,
-                                    source_url=url,
-                                    description=c["title"][:300],
-                                    confidence=ex.confidence,
-                                    reported_at=c["published"] or datetime.now(UTC),
-                                )
-                                incident_id = created["id"]
-                        if ex.is_accident and (ex.deaths or ex.injuries):
-                            accident_id = await db.scalar(
-                                session,
-                                """
-                                insert into accidents (segment_id, occurred_on, deaths, injuries, source, source_url, geom)
-                                values (:sid, :on, :d, :i, 'NEWS', :url, ST_SetSRID(ST_Point(:lng, :lat), 4326))
-                                returning id::text""",
-                                sid=seg["segment_id"],
-                                on=event_day(ex.event_date, c["published"]),
-                                d=ex.deaths,
-                                i=ex.injuries,
-                                url=url,
-                                lng=seg["slng"],
-                                lat=seg["slat"],
-                            )
+                        incident_id, accident_id = await save(session, url, c, ex, seg)
                         linked += 1
             except ApiError:
                 await session.rollback()

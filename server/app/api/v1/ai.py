@@ -74,7 +74,11 @@ def _facts(a: dict) -> dict[str, Any]:
     }
     for pred in a.get("predictions", []):
         if pred["horizon_days"] == 30:
-            facts[f"chance_30d_{pred['hazard_type'].lower()}_pct"] = round(pred["probability"] * 100)
+            hazard = pred["hazard_type"].lower()
+            if pred.get("relative"):  # rule-based: a rank across Perak, not a chance
+                facts[f"riskier_than_pct_of_perak_roads_{hazard}"] = round(pred["probability"] * 100)
+            else:
+                facts[f"chance_30d_{hazard}_pct"] = round(pred["probability"] * 100)
     return {k: v for k, v in facts.items() if v is not None}
 
 

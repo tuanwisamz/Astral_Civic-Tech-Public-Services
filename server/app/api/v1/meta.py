@@ -11,6 +11,7 @@ from app.core.errors import ApiError
 from app.queries import incidents
 from app.queries import priority as ranking
 from app.queries.incidents import iso
+from app.queries.segments import COVERED_STATE
 from app.services import scope
 from app.services.domain import HAZARDS, RISK_LEVELS, STATES
 from app.services.sla import SLA_RULES
@@ -59,7 +60,12 @@ async def config(session: AsyncSession = Depends(get_session)):
 
 @router.get("/meta/states")
 async def states():
-    return [{"code": code, "name": name, "federal_zone": zone} for code, (name, zone) in STATES.items()]
+    """Perak only: the project covers Perak (roads, councils and data are loaded for Perak)."""
+    return [
+        {"code": code, "name": name, "federal_zone": zone}
+        for code, (name, zone) in STATES.items()
+        if code == COVERED_STATE
+    ]
 
 
 @router.get("/meta/districts")

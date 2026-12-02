@@ -759,3 +759,76 @@ def test_special_zone_lists_and_summarises_the_roads_inside_it(api):
         assert 1 in [r["segment_id"] for r in summary["top_roads"]]
     finally:
         asyncio.run(sql("delete from zones where id = cast($1 as uuid)", zone_id))
+
+
+# --- Perak only, real data ------------------------------------------------------------------
+
+ON_AMPANG_KL = {"lat": 3.1605, "lng": 101.7050}  # on the fixture's Kuala Lumpur segment
+
+
+def test_a_report_outside_perak_is_refused(api):
+    res = photo_check(api("public"), at=ON_AMPANG_KL)
+    assert res.status_code == 422
+    err = res.json()["error"]
+    assert err["code"] == "OUTSIDE_COVERAGE" and "Perak" in err["message"]
+
+
+def test_states_list_is_perak_only(api):
+    assert [s["code"] for s in api().get("/api/v1/meta/states").json()] == ["A"]
+
+
+def test_police_accident_import(api):
+    csv = (
+        "date,lat,lng,deaths,injuries,source_ref\n"
+        "2026-03-02,4.5950,101.0850,1,2,PDRM-001\n"  # on FT1
+        "2026-04-10,4.80,100.95,0,1,PDRM-002\n"  # no road nearby
+        "not-a-date,4.5950,101.0850,0,1,PDRM-003\n"
+    )
+    admin = api("admin")
+    send = lambda: admin.post("/api/v1/admin/import/accidents", files={"file": ("crashes.csv", csv, "text/csv")})  # noqa: E731
+    body = send().json()
+    assert body["rows"] == 3 and body["imported"] == 1 and len(body["unmatched"]) == 2
+    assert send().json()["already_imported"] == 1  # the same police reference isn't imported twice
+    row = asyncio.run(sql("select segment_id, deaths, injuries, source from accidents"))[0]
+    assert (row["segment_id"], row["deaths"], row["injuries"], row["source"]) == (1, 1, 2, "POLICE")
+    assert (
+        api("public").post("/api/v1/admin/import/accidents", files={"file": ("c.csv", csv, "text/csv")}).status_code
+        == 403
+    )
+
+
+def test_backfilled_news_is_history_unless_recent(api):
+    api()  # sets up the test database settings
+    from app.core import db
+    from app.ingest import news
+
+    seg = {"segment_id": 1, "slat": 4.595, "slng": 101.085, "road_class": "FEDERAL", "name": None, "ref": "1"}
+    ex = news.NewsExtraction(relevant=True, hazard_type="POTHOLE", is_accident=True, deaths=1, confidence=0.9)
+    now = datetime.now(UTC)
+
+    async def run():
+        db.get_engine()
+        async with db._sessionmaker() as session:
+            old = await news.save(
+                session,
+                "https://news.example/old",
+                {"title": "Lubang di FT1", "published": now - timedelta(days=90)},
+                ex,
+                seg,
+                backfill=True,
+            )
+            new = await news.save(
+                session,
+                "https://news.example/new",
+                {"title": "Lubang di FT1", "published": now - timedelta(days=5)},
+                ex,
+                seg,
+                backfill=True,
+            )
+            await session.commit()
+            return old, new
+
+    (old_inc, old_acc), (new_inc, _) = asyncio.run(run())
+    status = {r["id"]: r["status"] for r in asyncio.run(sql("select id::text as id, status from incidents"))}
+    assert status[old_inc] == "RESOLVED" and status[new_inc] == "REPORTED"  # backfill never merges
+    assert old_acc and asyncio.run(sql("select count(*) as n from accidents where source = 'NEWS'"))[0]["n"] == 2

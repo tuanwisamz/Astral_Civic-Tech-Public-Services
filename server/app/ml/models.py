@@ -3,11 +3,19 @@
     .venv\\Scripts\\python -m app.ml.models          (from server/; GitHub Actions runs it nightly)
     .venv\\Scripts\\python -m app.ml.models --dry-run  (train and evaluate only; writes nothing)
 
-For each hazard: build features, score the rule-based baseline, fit a
-HistGradientBoostingClassifier on a train period, calibrate it and choose model or baseline on a
-validation period, then score the choice once on an untouched test period (split.py: 30-day gaps
-between the three), then predict every segment for 7 and 30 days with top-3 factors. The
-model card (model_versions) records the metrics and how much of the data is synthetic.
+For each hazard with at least MIN_TRAIN_EVENTS real reports in the last year: build features,
+score the rule-based baseline, fit a HistGradientBoostingClassifier on a train period, calibrate
+it and choose model or baseline on a validation period, then score the choice once on an
+untouched test period (split.py: 30-day gaps between the three).
+
+With fewer real reports (the app runs on real Perak data only, no demo data), nothing is trained:
+the rule-based baseline gives a *relative* risk. Each road's value is its percentile across
+Perak, and risk levels come from percentile bands (RELATIVE_LEVELS). The API flags these
+predictions as relative, so the app says "riskier than 97% of Perak roads", never "97% chance".
+Training switches on by itself once there are enough real reports.
+
+Then every Perak segment is predicted for 7 and 30 days, with top-3 factors for Medium risk and
+above. The model card (model_versions) records the metrics and how much of the data is synthetic.
 """
 
 import json
@@ -40,6 +48,9 @@ REAL_TOP = 0.2  # share of riskiest roads a real event should land in (random: 2
 REAL_HORIZON = 7
 HAVE_WEATHER_DAYS = 300  # a cell needs this much observed weather for its roads to be compared
 MAX_PROBABILITY = 0.95  # calibrated probabilities stop short of certainty (see train_hazard)
+MIN_TRAIN_EVENTS = 30  # real reports of a hazard in the last year needed before training
+# Relative mode: percentile across Perak → risk level.
+RELATIVE_LEVELS = ((0.98, "VERY_HIGH"), (0.90, "HIGH"), (0.70, "MEDIUM"), (0.0, "LOW"))
 
 
 def log(msg: str) -> None:
@@ -195,6 +206,30 @@ def _day(ctx: F.Context, t: int) -> str:
     return ctx.days[t].date().isoformat()
 
 
+def rules_only(hazard: str, events: int, synthetic_share: float) -> dict:
+    """Too few real reports to train: the rule-based baseline, used as a relative risk."""
+    stamp = date.today().strftime("%Y.%m.%d")
+    log(f"{hazard}: {events} real reports in the last year (< {MIN_TRAIN_EVENTS}); rule-based relative risk")
+    return {
+        "hazard": hazard,
+        "use_model": False,
+        "relative": True,
+        "model": None,
+        "baseline": Baseline(hazard),
+        "version": f"{hazard.lower()}-rules-{stamp}",
+        "algorithm": "Rule-based (hand-set weights on real weather, traffic, geology and history); relative risk",
+        "training_rows": 0,
+        "synthetic_share": synthetic_share,
+        "metrics": {
+            "chosen": "rules",
+            "mode": "relative",
+            "real_reports_365d": events,
+            "min_to_train": MIN_TRAIN_EVENTS,
+        },
+        "features": F.FEATURES[hazard],
+    }
+
+
 def train_hazard(ctx: F.Context, hazard: str, rng: np.random.Generator, synthetic_share: float) -> dict:
     X, rows = training_rows(ctx, hazard, rng)
     t_all = rows.t.to_numpy()
@@ -253,6 +288,7 @@ def train_hazard(ctx: F.Context, hazard: str, rng: np.random.Generator, syntheti
     return {
         "hazard": hazard,
         "use_model": use_model,
+        "relative": False,
         "model": model,
         "baseline": base,
         "version": f"{hazard.lower()}-{'hgb' if use_model else 'baseline'}-{stamp}",
@@ -427,7 +463,21 @@ def predict_all(conn, trained: dict[str, dict]) -> pd.DataFrame:
             X = base[F.FEATURES[hazard]].copy()
             X["horizon"] = h
             p = tr["model"].predict_proba(X)[:, 1] if tr["use_model"] else tr["baseline"].predict(X, h)
-            factors = top_factors(explain(tr, X), X.drop(columns=["horizon"]))
+            if tr.get("relative"):
+                p = pd.Series(p).rank(pct=True, method="average").to_numpy()  # percentile across Perak
+                levels = np.array([relative_level(v) for v in p])
+            else:
+                levels = np.array([risk_level(v) for v in p])
+            # Reasons only where someone looks: Medium risk and above (saves most of the table's space).
+            shown = levels != "LOW"
+            factors = [[] for _ in range(len(p))]
+            if shown.any():
+                for i, f in zip(
+                    np.flatnonzero(shown),
+                    top_factors(explain(tr, X[shown]), X[shown].drop(columns=["horizon"])),
+                    strict=True,
+                ):
+                    factors[i] = f
             out.append(
                 pd.DataFrame(
                     {
@@ -435,15 +485,18 @@ def predict_all(conn, trained: dict[str, dict]) -> pd.DataFrame:
                         "hazard_type": hazard,
                         "horizon_days": h,
                         "probability": np.round(p, 4),
+                        "risk_level": levels,
                         "top_factors": factors,
                         "model_version": tr["version"],
                     }
                 )
             )
         log(f"predicted {hazard}")
-    preds = pd.concat(out, ignore_index=True)
-    preds["risk_level"] = preds.probability.map(risk_level)
-    return preds
+    return pd.concat(out, ignore_index=True)
+
+
+def relative_level(percentile: float) -> str:
+    return next(level for floor, level in RELATIVE_LEVELS if percentile >= floor)
 
 
 def write(conn, preds: pd.DataFrame, trained: dict[str, dict]) -> None:
@@ -500,16 +553,22 @@ def write(conn, preds: pd.DataFrame, trained: dict[str, dict]) -> None:
 
 def limitations(tr: dict) -> str:
     parts = []
-    if tr["synthetic_share"] >= 0.5:
+    if tr.get("relative"):
+        parts.append(
+            f"Rule-based: only {tr['metrics']['real_reports_365d']} real reports of this hazard in Perak in the last "
+            f"year, fewer than the {MIN_TRAIN_EVENTS} needed to train. The rules use real weather, traffic estimates, "
+            "geology and report history. Risk is relative (a road's rank across Perak), not a probability."
+        )
+    elif tr["synthetic_share"] >= 0.5:
         parts.append(f"Trained on {tr['synthetic_share']:.0%} demo data; accuracy will change with real reports.")
-    parts.append(
-        "Trained on the pilot areas (around UTP Seri Iskandar, Kinta and Kuala Lumpur), then applied to every "
-        "road; elsewhere it has "
-        "little incident history and only recent weather."
-    )
+    if not tr.get("relative"):
+        parts.append("Trained on Perak's roads, using real reports and weather.")
     if tr["hazard"] == "SINKHOLE":
-        parts.append("Karst and ex-mining areas are approximate hand-drawn polygons, not JMG survey data.")
-    if not tr["use_model"]:
+        parts.append(
+            "Limestone and old mining land combine approximate hand-drawn outlines with OpenStreetMap features, "
+            "not JMG survey data."
+        )
+    if not tr["use_model"] and not tr.get("relative"):
         parts.append("The trained model did not beat this baseline on the validation period, so the baseline is used.")
     rc = tr["metrics"].get("real_check") or {}
     if rc.get("enough"):
@@ -530,14 +589,29 @@ def main(dry_run: bool = False) -> None:
         share = frame(
             conn,
             """
-            select coalesce(avg(case when is_synthetic then 1.0 else 0.0 end), 1) as s from incidents
+            select coalesce(avg(case when is_synthetic then 1.0 else 0.0 end), 0) as s from incidents
             where status not in ('REJECTED', 'DUPLICATE')""",
         ).s.iloc[0]
-        segs = F.segments(conn, pilots_only=True)
-        end = date.today() - timedelta(days=1)
-        ctx = F.load(conn, segs, end - timedelta(days=HISTORY_DAYS - 1), end)
-        log(f"{len(segs):,} pilot segments, {len(ctx.days)} days; synthetic share {float(share):.0%}")
-        trained = {h: train_hazard(ctx, h, rng, float(share)) for h in F.HAZARDS}
+        counts = frame(
+            conn,
+            """
+            select hazard_type, count(*) as n from incidents
+            where status not in ('REJECTED', 'DUPLICATE') and reported_at > now() - interval '365 days'
+            group by hazard_type""",
+        )
+        events = dict(zip(counts.hazard_type, counts.n.astype(int), strict=True))
+        trained = {
+            h: rules_only(h, events.get(h, 0), float(share)) for h in F.HAZARDS if events.get(h, 0) < MIN_TRAIN_EVENTS
+        }
+        if len(trained) < len(F.HAZARDS):  # enough real reports for at least one hazard: train it
+            segs = F.segments(conn, pilots_only=True)
+            end = date.today() - timedelta(days=1)
+            ctx = F.load(conn, segs, end - timedelta(days=HISTORY_DAYS - 1), end)
+            log(f"{len(segs):,} Perak segments, {len(ctx.days)} days; synthetic share {float(share):.0%}")
+            for h in F.HAZARDS:
+                if h not in trained:
+                    trained[h] = train_hazard(ctx, h, rng, float(share))
+        trained = {h: trained[h] for h in F.HAZARDS}
         for hazard, check in real_check(conn, trained, rng).items():
             trained[hazard]["metrics"]["real_check"] = check
         if dry_run:  # evaluate only: nothing is written

@@ -6,8 +6,8 @@ import psycopg
 
 from app.core.config import get_settings
 
-# road_segments.pilot (plan D13): UTP is the focus area, Kinta and KL are secondary.
-PILOTS = ("UTP", "KINTA", "KL")
+# road_segments.pilot: UTP is the focus area (15 km around UTP Seri Iskandar), PERAK the rest.
+PILOTS = ("UTP", "PERAK")
 
 
 def connect() -> psycopg.Connection:

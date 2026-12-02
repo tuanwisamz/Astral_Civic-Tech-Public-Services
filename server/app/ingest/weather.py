@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import db
 from app.ingest import JobResult, job
+from app.queries.segments import COVERED_STATE
 from app.services import usage
 
 DATA_GOV = "https://api.data.gov.my"
@@ -53,7 +54,7 @@ async def warnings(session: AsyncSession) -> JobResult:
     Areas are given in text, so district and state names are matched to our polygons (plan M5)."""
     data = await _get_json(f"{DATA_GOV}/weather/warning/", limit=100)
     districts = await db.rows(session, "select id::text as id, name, state_code from districts")
-    states = await db.rows(session, "select code, name from states")
+    states = await db.rows(session, "select code, name from states where code = :code", code=COVERED_STATE)
     stored = 0
     for w in data:
         issue = w.get("warning_issue") or {}
