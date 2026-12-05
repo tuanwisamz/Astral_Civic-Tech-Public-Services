@@ -7,7 +7,7 @@ import { useApi, type Role } from '../app/auth'
 import { Button } from '../components/ui/Button'
 import { RoutePlate } from '../components/ui/RoutePlate'
 import { HazardLabel } from '../components/ui/HazardIcon'
-import { DemoBadge, ErrorBox, Loading } from '../components/ui/Status'
+import { ErrorBox, Loading } from '../components/ui/Status'
 import { useToast } from '../components/ui/Toast'
 import { formatDate, formatNumber, formatRelative } from '../lib/format'
 import type { FeedbackReason, FeedbackSummary, ModelCard, ModelMetrics, RealCheck, ReportingStats, RoadClass, StateInfo, UsabilitySummary } from '../lib/types'
@@ -133,7 +133,7 @@ interface Sources {
   quotas: Record<string, { used: number; limit: number | string }>
 }
 
-/** Job health and free-tier quota use (T5.6, NFR-01): the "RM0" evidence for the demo. */
+/** Job health and free-tier quota use (T5.6, NFR-01): the "RM0" evidence. */
 function DataSources() {
   const { t } = useTranslation()
   const api = useApi()
@@ -267,7 +267,7 @@ function RealCheckLine({ check }: { check?: RealCheck }) {
   )
 }
 
-/** FR-PRD-03: version, data, metrics, and a warning when trained on demo data. */
+/** FR-PRD-03: version, data and metrics of each model. */
 function ModelCardSection() {
   const { t } = useTranslation()
   const api = useApi()
@@ -282,7 +282,6 @@ function ModelCardSection() {
           <li key={m.version} className="border-l-4 border-hairline bg-kerb p-4">
             <p className="flex flex-wrap items-center gap-2 font-semibold">
               <HazardLabel type={m.hazard_type} />
-              {(m.synthetic_share ?? 0) >= 0.5 && <DemoBadge />}
             </p>
             <p className="mt-1 text-sm">{m.algorithm}</p>
             <p className="text-sm text-road">{m.version}, {t('admin.trained', { when: formatRelative(m.trained_at), rows: formatNumber(m.training_rows) })}</p>

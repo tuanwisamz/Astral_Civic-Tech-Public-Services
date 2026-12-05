@@ -13,9 +13,8 @@ import { Button } from '../ui/Button'
 import { buttonClass } from '../ui/buttonClass'
 import { HazardLabel } from '../ui/HazardIcon'
 import { RoutePlate } from '../ui/RoutePlate'
-import { AssumedDeadline } from '../ui/AssumedDeadline'
 import { ReferralStatus } from '../ui/ReferralStatus'
-import { DemoBadge, ErrorBox } from '../ui/Status'
+import { ErrorBox } from '../ui/Status'
 import { Term } from '../ui/Term'
 import { useToast } from '../ui/Toast'
 import { OwnershipCheck } from './OwnershipCheck'
@@ -148,7 +147,6 @@ function IncidentDetail({ props, staff, canEdit }: { props: IncidentProps; staff
     <>
       <div className="flex items-start justify-between gap-3 pr-12">
         <h2 className="text-xl font-semibold"><HazardLabel type={inc.hazard_type} status={inc.status} /></h2>
-        {inc.is_synthetic && <DemoBadge />}
       </div>
       <p className="mt-1 text-sm text-road">
         {t('drawer.reportedAt', { when: formatRelative(inc.reported_at) })}
@@ -165,7 +163,6 @@ function IncidentDetail({ props, staff, canEdit }: { props: IncidentProps; staff
           <span className={inc.sla_overdue ? 'font-semibold text-overdue' : ''}>
             {inc.sla_overdue && `${t('drawer.slaOverdue')}, `}{formatRelative(inc.sla_due_at)}
           </span>
-          {inc.sla_due_at && <AssumedDeadline roadClass={inc.road_class} />}
         </Row>
         <Row label={t('drawer.severity', { value: inc.severity })}>{t('drawer.confirmations', { count: inc.confirmations })}</Row>
         {inc.description && <Row label={t('drawer.description')}>{inc.description}</Row>}
@@ -240,7 +237,6 @@ function PredictionDetail({ p }: { p: PredictionProps }) {
     <>
       <div className="flex items-start justify-between gap-3 pr-12">
         <h2 className="text-xl font-semibold"><HazardLabel type={p.hazard_type} /></h2>
-        {p.trained_on_demo_data && <DemoBadge />}
       </div>
       <p className="mt-4 font-condensed text-lg font-semibold">{p.name ?? t('common.unnamedRoad')}</p>
       <dl className="mt-2">

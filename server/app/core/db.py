@@ -41,7 +41,10 @@ def get_engine() -> AsyncEngine | None:
             if settings.app_env == "test"
             else {"pool_size": 5, "max_overflow": 5, "pool_pre_ping": True, "pool_recycle": 300}
         )
-        _engine = create_async_engine(url, connect_args={"statement_cache_size": 0}, **pool)
+        # Session mode (port 5432, what we use) supports prepared statements, so keep asyncpg's
+        # statement cache there: each repeated query is then planned once per connection.
+        connect = {"statement_cache_size": 0} if ":6543" in url else {}
+        _engine = create_async_engine(url, connect_args=connect, **pool)
         event.listen(_engine.sync_engine, "connect", _json_codecs)
         _engine_url = url
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)

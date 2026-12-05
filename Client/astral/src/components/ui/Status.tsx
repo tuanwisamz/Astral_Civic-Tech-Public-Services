@@ -50,18 +50,6 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
   )
 }
 
-export function DemoBadge() {
-  const { t } = useTranslation()
-  return (
-    <span
-      title={t('app.demoDataHint')}
-      className="inline-flex items-center rounded-[3px] border border-asphalt px-1.5 text-xs font-semibold"
-    >
-      {t('app.demoData')}
-    </span>
-  )
-}
-
 /** An empty screen says what to do next (DESIGN.md copy rules). */
 export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (

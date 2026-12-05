@@ -7,7 +7,7 @@ import { LanguageToggle } from '../components/LanguageToggle'
 import { Onboarding } from '../components/Onboarding'
 import { buttonClass } from '../components/ui/buttonClass'
 import { RoleBadge } from '../components/ui/RoleBadge'
-import { DemoBadge, Loading } from '../components/ui/Status'
+import { Loading } from '../components/ui/Status'
 import { formatRelative } from '../lib/format'
 import type { District, MetaConfig, StateInfo } from '../lib/types'
 import { AUTH_CONFIGURED, isStaff, useApi, useAuthState, type AuthState } from './auth'
@@ -27,6 +27,7 @@ function navFor(auth: AuthState): NavItem[] {
   return [
     { to: '/', key: 'nav.dashboard', end: true },
     { to: '/map', key: 'nav.map' },
+    ...(auth.role === 'officer' || auth.role === 'admin' || auth.role === 'dev' ? [{ to: '/drive', key: 'nav.drive' }] : []),
     { to: '/priority', key: 'nav.priority' },
     { to: '/zones', key: 'nav.zones' },
     { to: '/analysis', key: 'nav.analysis' },
@@ -80,7 +81,6 @@ function Freshness() {
   if (!config.data) return null
   return (
     <div className="hidden items-center gap-3 text-sm text-road md:flex">
-      {config.data.synthetic_data_present && <DemoBadge />}
       <span>{t('app.updated', { when: formatRelative(config.data.data_freshness.incidents) })}</span>
     </div>
   )

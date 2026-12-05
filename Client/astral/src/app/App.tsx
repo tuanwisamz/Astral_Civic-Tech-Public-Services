@@ -19,6 +19,7 @@ import { ScopeProvider } from './ScopeProvider'
 const Admin = lazy(() => import('../pages/Admin'))
 const Assistant = lazy(() => import('../pages/Assistant'))
 const Dashboard = lazy(() => import('../pages/Dashboard'))
+const Drive = lazy(() => import('../pages/Drive'))
 const LiveMap = lazy(() => import('../pages/LiveMap'))
 const MyReports = lazy(() => import('../pages/MyReports'))
 const Priority = lazy(() => import('../pages/Priority'))
@@ -78,6 +79,7 @@ const router = createBrowserRouter([
           { path: 'analysis', element: staff(<RoadAnalysis />) },
           { path: 'analysis/:segmentId', element: staff(<RoadAnalysis />) },
           { path: 'assistant', element: staff(<Assistant />) },
+          { path: 'drive', element: <RequireRole roles={['officer', 'admin']}><Drive /></RequireRole> },
           { path: 'admin', element: <RequireRole roles={['admin']}><Admin /></RequireRole> },
         ],
       },

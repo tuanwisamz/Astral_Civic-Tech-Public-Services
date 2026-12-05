@@ -41,3 +41,7 @@ services:
         sync: false
       - key: FRONTEND_ORIGIN
         sync: false
+      - key: DRIVE_AI_DAILY_LIMIT
+        value: "200"
+      - key: LIVE_JOBS
+        value: "1"

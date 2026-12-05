@@ -1,6 +1,7 @@
 """Clerk token verification, roles and jurisdiction scope (architechture.md §13, plan D4)."""
 
 import logging
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -80,11 +81,25 @@ def user_from_claims(claims: dict) -> CurrentUser:
     )
 
 
+MIRROR_EVERY_S = 600
+_mirrored: dict[str, tuple[float, tuple]] = {}
+
+
 async def mirror_user(user: CurrentUser) -> None:
-    """Just-in-time copy of the token's claims into app_users (plan D4). Best effort."""
+    """Just-in-time copy of the token's claims into app_users (plan D4). Best effort.
+
+    A map polls every few seconds, so the row is written when the claims change or at most once
+    every 10 minutes per person, not on every request (it used to be one write per request)."""
     engine = db.get_engine()
     if engine is None:
         return
+    claims = tuple(user.__dict__.values())
+    seen = _mirrored.get(user.clerk_id)
+    if seen and seen[1] == claims and time.monotonic() - seen[0] < MIRROR_EVERY_S:
+        return
+    if len(_mirrored) > 10_000:
+        _mirrored.clear()
+    _mirrored[user.clerk_id] = (time.monotonic(), claims)
     try:
         async with engine.begin() as conn:
             await conn.execute(

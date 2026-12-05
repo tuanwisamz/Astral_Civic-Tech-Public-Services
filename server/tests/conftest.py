@@ -36,6 +36,7 @@ RESET_TABLES = (
     "real_events",
     "news_items",
     "weather_daily",
+    "drive_sessions",
 )
 
 BLANK = {
@@ -58,6 +59,7 @@ async def _rebuild() -> None:
     for path in sorted((SERVER / "migrations").glob("*.sql")):
         await conn.execute(path.read_text(encoding="utf-8"))
     await conn.execute((SERVER / "tests" / "fixtures.sql").read_text(encoding="utf-8"))
+    await conn.execute("refresh materialized view coverage_parts")  # the fixtures set Perak's outline
     await conn.close()
 
 
@@ -94,9 +96,11 @@ def api(monkeypatch, database):
         monkeypatch.setenv(k, v)
 
     from app.api.v1 import meta
+    from app.core import cache
     from app.services import storage
 
     meta.DASHBOARD_CACHE.clear()  # incident_events ids restart after each reset
+    cache.clear()  # same for the live-map caches
 
     async def no_upload(path, data, content_type):  # photo storage is Supabase: blanked out like the rest
         return None

@@ -4,8 +4,9 @@ import 'leaflet.markercluster/dist/MarkerCluster.css'
 import L from 'leaflet'
 import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { GeoJSON, Polyline, useMap, useMapEvents } from 'react-leaflet'
+import { GeoJSON, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 
+import { formatRelative } from '../../lib/format'
 import { HAZARD_TYPES, HAZARDS, hazardSvg, type HazardType } from '../../lib/hazards'
 import type {
   FeatureCollection,
@@ -16,10 +17,18 @@ import type {
   PredictionProps,
   RoadClass,
   SegmentProps,
+  TrafficProps,
   WarningProps,
 } from '../../lib/types'
 
 const toLatLng = (coords: [number, number][]) => coords.map(([lng, lat]) => [lat, lng] as [number, number])
+
+// The view widened to a ~1 km grid (the server does the same), so a small pan doesn't refetch
+// and nearby viewers share the server's cached answer.
+const GRID = 0.01
+const snapBbox = (b: L.LatLngBounds) =>
+  [Math.floor(b.getWest() / GRID), Math.floor(b.getSouth() / GRID), Math.ceil(b.getEast() / GRID), Math.ceil(b.getNorth() / GRID)]
+    .map((v) => (v * GRID).toFixed(2)).join(',')
 
 /** Reports the visible area and zoom, 300 ms after panning stops (architechture.md §4.1). */
 export function BboxWatcher({ onChange }: { onChange: (bbox: string, zoom: number) => void }) {
@@ -28,7 +37,7 @@ export function BboxWatcher({ onChange }: { onChange: (bbox: string, zoom: numbe
     let timer: number | undefined
     const report = () => {
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => onChange(map.getBounds().toBBoxString(), map.getZoom()), 300)
+      timer = window.setTimeout(() => onChange(snapBbox(map.getBounds()), map.getZoom()), 300)
     }
     report()
     map.on('moveend', report)
@@ -42,6 +51,15 @@ export function BboxWatcher({ onChange }: { onChange: (bbox: string, zoom: numbe
 
 export function MapClick({ onClick }: { onClick: (lat: number, lng: number, zoom: number) => void }) {
   const map = useMapEvents({ click: (e) => onClick(e.latlng.lat, e.latlng.lng, map.getZoom()) })
+  return null
+}
+
+/** Flies to a point picked in the activity feed. */
+export function FlyTo({ target }: { target: { lat: number; lng: number; n: number } | null }) {
+  const map = useMap()
+  useEffect(() => {
+    if (target) map.flyTo([target.lat, target.lng], Math.max(map.getZoom(), 15), { duration: 0.8 })
+  }, [map, target])
   return null
 }
 
@@ -168,10 +186,50 @@ export function HighlightLayer({ lines }: { lines: [number, number][][] }) {
   )
 }
 
+// Flood is water-blue; weather warnings go amber to red with MET's own levels. Both stay
+// translucent so hazard markers on top remain the loudest thing on the map.
+const WARNING_STYLE: Record<string, { color: string; fill: number }> = {
+  FLOOD: { color: '#1F6FB2', fill: 0.18 },
+  ALERT: { color: '#C98A00', fill: 0.12 },
+  SEVERE: { color: '#D2691E', fill: 0.16 },
+  DANGER: { color: '#B3261E', fill: 0.2 },
+}
+
 export function WarningLayer({ data }: { data: FeatureCollection<Polygonal, WarningProps> }) {
+  const { t } = useTranslation()
   return (
     <GeoJSON key={data.features.map((f) => f.properties.id).join(',')} data={data as GeoJSON.FeatureCollection}
-      style={{ color: '#2E3236', weight: 1.5, dashArray: '6 4', fillColor: '#5A6168', fillOpacity: 0.12 }}
-      onEachFeature={(f, layer) => layer.bindTooltip(`${f.properties.kind}`, { sticky: true })} />
+      style={(f) => {
+        const p = f?.properties as WarningProps | undefined
+        const s = p?.kind === 'FLOOD' ? WARNING_STYLE.FLOOD : WARNING_STYLE[p?.severity ?? ''] ?? WARNING_STYLE.ALERT
+        return { color: s.color, weight: 1.5, dashArray: '6 4', fillColor: s.color, fillOpacity: s.fill }
+      }}
+      onEachFeature={(f, layer) => {
+        const p = f.properties as WarningProps
+        const kind = t(`map.warningKind.${p.kind === 'FLOOD' ? 'FLOOD' : 'WEATHER'}`)
+        layer.bindTooltip(`${kind}: ${p.area ?? p.kind}`, { sticky: true })
+      }} />
+  )
+}
+
+/** Speed against free flow on the roads the traffic job samples: green fine, amber slow, red jammed. */
+function trafficColor(ratio: number | null): string {
+  if (ratio === null) return '#8A9196'
+  return ratio >= 0.75 ? '#2E8540' : ratio >= 0.5 ? '#C98A00' : '#B3261E'
+}
+
+export function TrafficLayer({ data }: { data: FeatureCollection<LineString, TrafficProps> }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      {data.features.map(({ geometry, properties: p }) => (
+        <Polyline key={p.segment_id} positions={toLatLng(geometry.coordinates)}
+          pathOptions={{ color: trafficColor(p.ratio), weight: 5, opacity: 0.85 }}>
+          <Tooltip sticky>
+            {t('map.trafficTip', { road: p.name ?? p.ref ?? t('common.unnamedRoad'), speed: p.speed, freeflow: p.freeflow, ago: formatRelative(p.ts) })}
+          </Tooltip>
+        </Polyline>
+      ))}
+    </>
   )
 }

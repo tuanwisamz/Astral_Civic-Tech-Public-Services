@@ -57,12 +57,12 @@ COVERED_STATE = "A"  # the project covers Perak only (its road network is Perak'
 
 
 async def in_coverage(session: AsyncSession, lat: float, lng: float) -> bool:
+    # coverage_parts is Perak's outline cut into small pieces (migration 0015), so this is an index
+    # lookup on a few small polygons rather than a test against the whole state outline.
     return bool(
         await db.scalar(
             session,
-            "select exists(select 1 from states where code = :state and geom is not null and "
-            "ST_Intersects(geom, ST_SetSRID(ST_Point(:lng, :lat), 4326)))",
-            state=COVERED_STATE,
+            "select exists(select 1 from coverage_parts where ST_Intersects(geom, ST_SetSRID(ST_Point(:lng, :lat), 4326)))",
             lat=lat,
             lng=lng,
         )

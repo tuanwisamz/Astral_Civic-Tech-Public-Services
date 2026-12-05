@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     cron_secret: str = ""
     frontend_origin: str = "http://localhost:5173"
 
+    drive_ai_daily_limit: int = 200  # Gemini checks per day for Drive & Record, shared by everyone
+    live_jobs: bool = False  # run the data jobs inside the API on a short loop (demo / single host)
+
     dev_auth_role: str = ""
     dev_auth_state: str = ""  # scope for the dev role, e.g. "A" to act as a Perak officer
 

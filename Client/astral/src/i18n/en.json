@@ -6,8 +6,6 @@
     "signOut": "Sign out",
     "menu": "Menu",
     "closeMenu": "Close menu",
-    "demoData": "DEMO DATA",
-    "demoDataHint": "Synthetic records are shown. They are labelled and can be hidden.",
     "loading": "Loading",
     "updated": "Updated {{when}}",
     "offline": "Can't reach the server. Check your connection, then try again.",
@@ -28,7 +26,8 @@
     "myReports": "My reports",
     "assistant": "Assistant",
     "admin": "Admin",
-    "settings": "Settings"
+    "settings": "Settings",
+    "drive": "Drive & Record"
   },
   "scope": {
     "label": "Scope",
@@ -153,15 +152,57 @@
     "levelAndAbove": "{{level}} and above",
     "filters": "Filters",
     "showResolved": "Show resolved",
-    "hideDemo": "Hide demo data",
     "showWarnings": "Show weather warnings",
     "source": "Source",
     "anySource": "Any source",
     "anyClass": "Any road class",
     "since": "Reported since",
-    "demoModel": "These predictions come from a model trained mostly on demo data. Treat them as a demonstration.",
     "truncated": "Too many items to show at once. Zoom in to see them all.",
-    "noRoadHere": "No mapped road within 50 m of that spot."
+    "noRoadHere": "No mapped road within 50 m of that spot.",
+    "period": "Show",
+    "periodOpen": "Open now",
+    "periodYear": "Past 12 months",
+    "showTraffic": "Show traffic speeds",
+    "warningsBanner_one": "{{count}} active warning in Perak",
+    "warningsBanner_other": "{{count}} active warnings in Perak",
+    "warningsUpdated": "Warnings checked {{ago}}",
+    "warningKind": {
+      "FLOOD": "Flood warning",
+      "WEATHER": "Weather warning"
+    },
+    "legendFlood": "Flood warning area",
+    "legendWeather": "Weather warning area",
+    "legendTraffic": "Traffic: green free-flowing, red slow",
+    "trafficTip": "{{road}}: {{speed}} km/h (usual {{freeflow}} km/h), {{ago}}",
+    "live": "Live",
+    "updatedAgo": "updated {{ago}}",
+    "feedTitle": "Live activity",
+    "feedEmpty": "Nothing new in the last two weeks.",
+    "showFeed": "Activity",
+    "hideFeed": "Hide activity",
+    "feed": {
+      "CREATE": "{{hazard}} recorded on {{road}}",
+      "CONFIRM": "{{hazard}} on {{road}} reported again",
+      "STATUS": "{{hazard}} on {{road}}: now {{status}}",
+      "MERGE": "Duplicate {{hazard}} merged on {{road}}",
+      "warning": "{{severity}}: {{area}}",
+      "driveActive": "Officer drive under way, {{km}} km scanned",
+      "driveEnded_one": "Officer drive finished: {{km}} km, {{count}} hazard found",
+      "driveEnded_other": "Officer drive finished: {{km}} km, {{count}} hazards found",
+      "via": "via {{source}}"
+    },
+    "summary": {
+      "label": "Perak at a glance",
+      "openPotholes": "Open potholes",
+      "openOther": "Other open hazards",
+      "overdue": "Past deadline",
+      "potholes12mo": "Potholes, past 12 months",
+      "today": "Recorded today",
+      "driveKm": "Km scanned today",
+      "toVerify": "Drive finds to verify",
+      "warnings": "Active warnings",
+      "dataUpdated": "Data refreshed {{ago}}"
+    }
   },
   "referral": {
     "provisional": "Provisional",
@@ -510,7 +551,7 @@
     "NEWS": "News",
     "OFFICER": "Officer",
     "SOCIAL": "Social media",
-    "SYNTHETIC": "Demo data"
+    "DRIVE": "Officer drive"
   },
   "report": {
     "step": "Step {{n}} of {{of}}",
@@ -768,16 +809,6 @@
     "emptyTitle": "No reports yet",
     "emptyBody": "Hazards you report appear here, with how far each repair has got."
   },
-  "deadline": {
-    "assumed": "(assumed)",
-    "basis": {
-      "FEDERAL": "JKR federal road terms: patched within 24 hours, repaired within 3 days.",
-      "STATE": "Placeholder until JKR Negeri confirms the state road terms.",
-      "MUNICIPAL": "Placeholder until the local council confirms its terms.",
-      "EXPRESSWAY": "Placeholder (the federal terms) until LLM confirms the concession terms.",
-      "UNKNOWN": "No deadline rule for this road class yet."
-    }
-  },
   "feedback": {
     "question": "Does this road's priority look right?",
     "agree": "Looks right",
@@ -795,5 +826,50 @@
     "thanks": "Thanks. Your view is recorded.",
     "youAgreed": "You said this looks right. You can change your answer.",
     "youDisagreed": "You said: {{reason}}. You can change your answer."
+  },
+  "drive": {
+    "title": "Drive & Record",
+    "intro": "Scan roads with the phone camera while you drive. The phone checks a frame every 25 m and the AI looks for potholes, fallen trees and sinkholes.",
+    "safety": "A passenger should hold and use the phone. Never operate it while driving.",
+    "start": "Start drive",
+    "end": "End drive",
+    "starting": "Starting…",
+    "pothole": "Pothole here",
+    "potholeHint": "Snaps a photo now and records a pothole at your location, without AI.",
+    "gps": {
+      "waiting": "Waiting for GPS…",
+      "coarse": "GPS is rough (±{{m}} m). Frames wait for a better fix.",
+      "ok": "GPS good (±{{m}} m)",
+      "denied": "Location is blocked. Allow location for this site in the browser settings.",
+      "unavailable": "This device can't share its location."
+    },
+    "status": {
+      "scanning": "Scanning: a frame every 25 m",
+      "paused": "Paused: not moving",
+      "sending": "Checking frames…",
+      "aiOff": "Today's AI checks are used up. Keep driving and use Pothole here.",
+      "aiError": "The AI check failed. Retrying with the next frames."
+    },
+    "stats": {
+      "distance": "Distance",
+      "checked": "Frames checked",
+      "found": "Found",
+      "budget": "AI checks left today"
+    },
+    "found": "Found",
+    "recent": "Found on this drive",
+    "none": "Nothing found yet.",
+    "outcome": {
+      "created": "New {{hazard}} recorded ({{ref}}), waiting for verification",
+      "confirmed": "{{hazard}} already recorded ({{ref}}): confirmed again",
+      "off_road": "Hazard seen but not on a mapped road, so not recorded",
+      "gps_too_coarse": "Hazard seen but GPS was too rough to place it"
+    },
+    "manualSaved": "Pothole recorded ({{ref}}). An officer will verify it.",
+    "manualConfirmed": "Already recorded ({{ref}}): confirmed again.",
+    "ended": "Drive finished: {{km}} km, {{frames}} frames checked, {{found}} found.",
+    "verifyHint": "Drive finds are saved as Reported. Verify them from the live map (filter Source: Officer drive).",
+    "openMap": "Open the live map",
+    "wakeLock": "Keep the screen on while driving."
   }
 }

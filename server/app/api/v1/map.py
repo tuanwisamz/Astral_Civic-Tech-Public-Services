@@ -1,10 +1,11 @@
+import math
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.common import csv_param, parse_bbox
-from app.core import db
+from app.core import cache, db
 from app.core.auth import STAFF, CurrentUser, optional_user, require_role
 from app.core.db import get_session
 from app.queries import incidents
@@ -18,9 +19,25 @@ MAX_SEGMENTS = 6000
 ENVELOPE = "ST_MakeEnvelope(:minx, :miny, :maxx, :maxy, 4326)"
 
 
+INCIDENTS_TTL_S = 5
+GRID = 0.01  # degrees, about 1 km
+
+
 def _box(bbox: str) -> dict:
     minx, miny, maxx, maxy = parse_bbox(bbox)
     return {"minx": minx, "miny": miny, "maxx": maxx, "maxy": maxy}
+
+
+def _snapped_box(bbox: str) -> dict:
+    """The view widened to a ~1 km grid, so viewers looking at nearly the same place share one
+    cached answer (a few extra markers just off screen cost nothing)."""
+    b = _box(bbox)
+    return {
+        "minx": math.floor(b["minx"] / GRID) * GRID,
+        "miny": math.floor(b["miny"] / GRID) * GRID,
+        "maxx": math.ceil(b["maxx"] / GRID) * GRID,
+        "maxy": math.ceil(b["maxy"] / GRID) * GRID,
+    }
 
 
 @router.get("/incidents")
@@ -31,14 +48,30 @@ async def map_incidents(
     source: str | None = None,
     road_class: str | None = None,
     since: date | None = None,
-    include_synthetic: bool = True,
+    include_synthetic: bool = False,
     user: CurrentUser | None = Depends(optional_user),
     session: AsyncSession = Depends(get_session),
 ):
-    """Current view (FR-MAP-02). Anyone can call it; staff get officer fields, within their scope."""
+    """Current view (FR-MAP-02). Anyone can call it; staff get officer fields, within their scope.
+
+    Every open map polls this, so answers are shared for a few seconds between callers who see
+    the same thing (same role, scope, filters and ~1 km view grid), and rebuilt at once when any
+    incident changes."""
     staff = bool(user and user.is_staff)
     sc = await scope.for_user(session, user) if staff else scope.Scope()
-    where, params = [f"i.geom && {ENVELOPE}", sc.incidents_sql()], {**_box(bbox), **sc.params}
+    role = user.role if user else "public"
+    box = _snapped_box(bbox)
+    key = ("map-incidents", role, sc.sql, tuple(sorted(sc.params.items(), key=str)), tuple(box.values()),
+           types, status, source, road_class, since, include_synthetic)
+    mark = await cache.incident_mark(session)
+    return await cache.cached(
+        key, INCIDENTS_TTL_S, mark,
+        lambda: _incidents(session, box, sc, staff, role, types, status, source, road_class, since, include_synthetic),
+    )
+
+
+async def _incidents(session, box, sc, staff, role, types, status, source, road_class, since, include_synthetic) -> dict:
+    where, params = [f"i.geom && {ENVELOPE}", sc.incidents_sql()], {**box, **sc.params}
     status_f = csv_param(status)
     if status_f:
         where.append("i.status = any(:statuses)")
@@ -67,7 +100,6 @@ async def map_incidents(
         **params,
     )
     truncated = len(found) > MAX_INCIDENTS
-    role = user.role if user else "public"
     features = [
         {
             "type": "Feature",
@@ -138,18 +170,21 @@ async def map_predictions(
     types: str | None = None,
     horizon: int = Query(default=7),
     min_level: str = "MEDIUM",
+    zoom: int = Query(default=13, ge=0, le=22),
     user: CurrentUser = Depends(require_role(*STAFF)),
     session: AsyncSession = Depends(get_session),
 ):
-    """Prediction view (FR-MAP-03): segments coloured by hazard, width by probability."""
+    """Prediction view (FR-MAP-03): segments coloured by hazard, width by probability. Thinned and
+    simplified by zoom like the road layer, so a Perak-wide view doesn't ship 6000 full lines."""
     from app.services.domain import RISK_LEVELS
 
     sc = await scope.for_user(session, user)
     levels = list(RISK_LEVELS)
     allowed = levels[levels.index(min_level) :] if min_level in levels else levels[1:]
+    class_sql, tolerance = _segment_filter(zoom)
     where, params = (
-        [f"s.geom && {ENVELOPE}", sc.sql, "p.horizon_days = :horizon", "p.risk_level = any(:levels)"],
-        {**_box(bbox), **sc.params, "horizon": 30 if horizon == 30 else 7, "levels": allowed},
+        [f"s.geom && {ENVELOPE}", sc.sql, class_sql, "p.horizon_days = :horizon", "p.risk_level = any(:levels)"],
+        {**_box(bbox), **sc.params, "horizon": 30 if horizon == 30 else 7, "levels": allowed, "tol": tolerance},
     )
     if csv_param(types):
         where.append("p.hazard_type = any(:types)")
@@ -158,7 +193,8 @@ async def map_predictions(
         session,
         f"""
         with q as (
-            select p.*, s.name, s.geom, coalesce(mv.synthetic_share, 0) >= 0.5 as demo,
+            select p.*, s.name, ST_SimplifyPreserveTopology(s.geom, :tol) as geom,
+                   coalesce(mv.synthetic_share, 0) >= 0.5 as demo,
                    p.model_version like '%-rules-%' as relative
             from predictions p
             join road_segments s on s.id = p.segment_id

@@ -35,6 +35,15 @@ cd Client\astral; npm run dev                                         # http://l
 If the API doesn't pick up a backend change, stop it and start it again: `--reload` has been
 unreliable on Windows here.
 
+**Live data while presenting:** set `LIVE_JOBS=1` in `server/.env` and the API refreshes the
+weather and flood warnings (every 15 min), news (30 min) and traffic (60 min) itself, instead of
+waiting for GitHub's cron, which runs hours late. The live map polls and shows "Live · updated".
+
+**Drive & Record** (`/drive`, officers and admins): the phone camera checks a frame every 25 m
+while driving; Gemini looks at 6 frames per call, within `DRIVE_AI_DAILY_LIMIT` calls a day
+(default 200). Finds are saved as Reported (source "Officer drive") for an officer to verify. The
+camera needs HTTPS, so use the deployed site on a phone (or `localhost` on a laptop).
+
 ## Accounts
 
 The app has its own Sign in, Register and Forgot password pages, built on Clerk (`src/pages/auth/`).
@@ -73,6 +82,7 @@ backfill says nothing is left. Each run stays inside the free Gemini and Open-Me
 
 ```powershell
 .venv\Scripts\python scripts\backfill_news.py --max-calls 200          # 12 months of hazards, 36 of crashes
+.venv\Scripts\python scripts\import_news_hazards.py --apply            # hand-checked Perak hazards from news (data/perak_hazard_news.json)
 .venv\Scripts\python scripts\backfill_weather.py --cells-from-events   # weather where they happened
 cd server; ..\.venv\Scripts\python -m app.ml.models --dry-run          # train and evaluate, write nothing
 ```

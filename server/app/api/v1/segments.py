@@ -128,10 +128,11 @@ async def analysis(
         session,
         """
         select coalesce(sum(deaths), 0) as deaths, coalesce(sum(injuries), 0) as injuries,
-               coalesce(json_agg(distinct jsonb_build_object('type', case when is_synthetic then 'SYNTHETIC' else source end,
+               coalesce(json_agg(distinct jsonb_build_object('type', source,
                                                            'url', source_url)) filter (where id is not null), '[]')
                  as sources
-        from accidents where segment_id = :sid and occurred_on >= current_date - interval '3 years'""",
+        from accidents where segment_id = :sid and not is_synthetic
+          and occurred_on >= current_date - interval '3 years'""",
         sid=segment_id,
     )
     congestion = await db.rows(

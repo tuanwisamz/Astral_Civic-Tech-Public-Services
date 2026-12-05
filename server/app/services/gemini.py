@@ -86,6 +86,47 @@ Severity: 1 minor; 2 low; 3 moderate; 4 high (could damage a vehicle or endanger
 face or vehicle number plate is readable. Do not describe people."""
 
 
+class FrameCheck(BaseModel):
+    index: int = Field(description="The frame's number, starting at 0, in the order the frames were given")
+    hazard_type: Literal["POTHOLE", "FALLEN_TREE", "SINKHOLE"] | None = Field(
+        default=None, description="Only when the hazard is clearly visible on or beside the road ahead"
+    )
+    severity: int = Field(ge=1, le=5, description="1 minor, 2 low, 3 moderate, 4 high, 5 critical")
+    confidence: float = Field(ge=0, le=1)
+    reason: str = Field(description="Under 12 words: what is visible, or why nothing qualifies")
+    faces_visible: bool
+    plates_visible: bool
+
+
+class FrameBatch(BaseModel):
+    frames: list[FrameCheck]
+
+
+FRAMES_PROMPT = """These are {n} dashcam-style frames taken from a road maintenance officer's car while
+driving in Perak, Malaysia, in order. For EACH frame (index 0 to {last}) decide whether the road ahead
+clearly shows a POTHOLE (hole or broken patch in the road surface), FALLEN_TREE (tree or large
+branch on or across the road) or SINKHOLE (ground collapsed or sunken under or beside the road).
+Shadows, patches that are level with the road, manhole covers, puddles, road markings, speed bumps
+and blur are NOT hazards: when unsure, give no hazard_type and a low confidence.
+
+Severity: 1 minor; 2 low; 3 moderate; 4 high (could damage a vehicle or endanger a motorcyclist);
+5 critical (a lane is unsafe or blocked). Report whether any face or number plate is readable.
+Do not describe people. Return exactly one entry per frame."""
+
+
+async def classify_frames(session: AsyncSession, images: list[bytes], mime_type: str) -> list[FrameCheck]:
+    """Drive & Record: one call checks a whole batch of frames (saves the daily AI budget).
+    Returns one FrameCheck per image, in order."""
+    model = get_settings().gemini_model_vision
+    parts = [types.Part.from_bytes(data=img, mime_type=mime_type) for img in images]
+    prompt = FRAMES_PROMPT.format(n=len(images), last=len(images) - 1)
+    result = await generate(session, model, [*parts, prompt], FrameBatch)
+    by_index = {f.index: f for f in result.frames if 0 <= f.index < len(images)}
+    empty = dict(hazard_type=None, severity=1, confidence=0.0, reason="No answer for this frame",
+                 faces_visible=False, plates_visible=False)
+    return [by_index.get(i) or FrameCheck(index=i, **empty) for i in range(len(images))]
+
+
 async def classify_photo(session: AsyncSession, image: bytes, mime_type: str) -> PhotoAnalysis:
     model = get_settings().gemini_model_vision
     result = await generate(

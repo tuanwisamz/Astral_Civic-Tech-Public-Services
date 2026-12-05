@@ -1,29 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { grabFrame } from '../../lib/frame'
 import { Button } from '../ui/Button'
 
 type CameraState = 'starting' | 'live' | 'denied' | 'unavailable'
 type Problem = 'insecure' | 'denied' | 'unavailable'
-
-const MAX_SIDE = 1280 // the server resizes to this anyway (services/photos.py)
-
-/** The current video frame, scaled to MAX_SIDE, as WebP (JPEG where the browser can't make WebP). */
-async function grabFrame(video: HTMLVideoElement): Promise<Blob> {
-  const scale = Math.min(1, MAX_SIDE / Math.max(video.videoWidth, video.videoHeight))
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(video.videoWidth * scale)
-  canvas.height = Math.round(video.videoHeight * scale)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Could not capture the photo')
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
-  const encode = (type: string) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, 0.85))
-  const webp = await encode('image/webp')
-  // Safari can't encode WebP and quietly returns PNG, which can pass the 3 MB limit; JPEG stays small.
-  const blob = webp?.type === 'image/webp' ? webp : await encode('image/jpeg')
-  if (!blob) throw new Error('Could not capture the photo')
-  return blob
-}
 
 /**
  * Live camera for hazard reports (U3a). Photos come only from this preview, never from the

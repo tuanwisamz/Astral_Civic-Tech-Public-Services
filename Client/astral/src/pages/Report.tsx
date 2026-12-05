@@ -9,7 +9,6 @@ import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet'
 
 import { useApi, useAuthState } from '../app/auth'
 import { CameraCapture } from '../components/report/CameraCapture'
-import { AssumedDeadline } from '../components/ui/AssumedDeadline'
 import { Button } from '../components/ui/Button'
 import { buttonClass } from '../components/ui/buttonClass'
 import { Field } from '../components/ui/Field'
@@ -18,6 +17,7 @@ import { RoutePlate } from '../components/ui/RoutePlate'
 import { ErrorBox } from '../components/ui/Status'
 import { ApiError, errorVars } from '../lib/api'
 import { formatDateTime, formatRelative } from '../lib/format'
+import { metresBetween } from '../lib/frame'
 import { HAZARD_TYPES, HAZARDS, type HazardType } from '../lib/hazards'
 import type { PhotoAnalysis, ReportResult } from '../lib/types'
 
@@ -54,14 +54,6 @@ const pin = L.divIcon({
   iconSize: [34, 44],
   iconAnchor: [17, 43],
 })
-
-function metresBetween(a: [number, number], b: [number, number]): number {
-  const rad = Math.PI / 180
-  const dLat = (b[0] - a[0]) * rad
-  const dLng = (b[1] - a[1]) * rad
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLng / 2) ** 2
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(h))
-}
 
 /** Keeps the pin within MAX_PIN_SHIFT_M of the fix by pulling it back to the edge of the circle. */
 function clampToCircle(fix: Fix, p: [number, number]): [number, number] {
@@ -431,7 +423,7 @@ export default function Report() {
             </div>
             {result.sla_due_at && (
               <div className="grid grid-cols-[8rem_1fr] gap-2 py-3 text-sm">
-                <dt className="text-road">{t('drawer.sla')}</dt><dd>{t('report.slaBy', { when: formatRelative(result.sla_due_at) })}<AssumedDeadline roadClass={result.segment.road_class} /></dd>
+                <dt className="text-road">{t('drawer.sla')}</dt><dd>{t('report.slaBy', { when: formatRelative(result.sla_due_at) })}</dd>
               </div>
             )}
           </dl>

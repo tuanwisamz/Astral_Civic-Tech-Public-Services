@@ -365,3 +365,45 @@ export interface ModelCard {
     limitations: string
   }[]
 }
+
+/** GET /map/summary: Perak at a glance, real records only. */
+export interface LiveSummary {
+  open: Record<HazardType, number>
+  overdue: number
+  potholes_12mo: number
+  recorded_today: number
+  drive_to_verify: number
+  drive_km_today: number
+  drives_active: number
+  warnings: { FLOOD: number; WEATHER: number }
+  data_updated_at: string | null
+}
+
+/** GET /map/feed: what just happened, newest first. */
+export type FeedItem = { at: string; lat: number | null; lng: number | null } & (
+  | { kind: 'incident'; action: 'CREATE' | 'CONFIRM' | 'STATUS' | 'MERGE'; to_status: IncidentStatus | null; incident_id: string;
+      ref_no: string; hazard_type: HazardType; source: string; severity: number; road_name: string | null; road_ref: string | null }
+  | { kind: 'warning'; severity: string | null; area: string | null }
+  | { kind: 'drive'; action: 'ACTIVE' | 'ENDED'; km: number; detections: number }
+)
+
+export interface TrafficProps {
+  segment_id: number
+  name: string | null
+  ref: string | null
+  speed: number
+  freeflow: number
+  ratio: number | null
+  ts: string
+}
+
+/** Drive & Record: one checked frame. */
+export interface DriveFrameResult {
+  index: number
+  hazard_type: HazardType | null
+  confidence: number
+  reason: string
+  outcome: 'none' | 'created' | 'confirmed' | 'off_road' | 'gps_too_coarse'
+  ref_no?: string
+  incident_id?: string
+}

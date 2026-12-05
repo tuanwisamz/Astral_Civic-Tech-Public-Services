@@ -547,7 +547,8 @@ def write(conn, preds: pd.DataFrame, trained: dict[str, dict]) -> None:
             )
     conn.commit()
     with conn.cursor() as cur:
-        cur.execute("refresh materialized view segment_components")
+        # concurrently: the dashboard and priority list keep reading the old rows meanwhile
+        cur.execute("refresh materialized view concurrently segment_components")
     conn.commit()
 
 
@@ -560,7 +561,7 @@ def limitations(tr: dict) -> str:
             "geology and report history. Risk is relative (a road's rank across Perak), not a probability."
         )
     elif tr["synthetic_share"] >= 0.5:
-        parts.append(f"Trained on {tr['synthetic_share']:.0%} demo data; accuracy will change with real reports.")
+        parts.append(f"Only {1 - tr['synthetic_share']:.0%} of the training rows are real reports; accuracy will change as more come in.")
     if not tr.get("relative"):
         parts.append("Trained on Perak's roads, using real reports and weather.")
     if tr["hazard"] == "SINKHOLE":

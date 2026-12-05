@@ -6,8 +6,6 @@
     "signOut": "Log keluar",
     "menu": "Menu",
     "closeMenu": "Tutup menu",
-    "demoData": "DATA DEMO",
-    "demoDataHint": "Rekod sintetik dipaparkan. Ia dilabel dan boleh disembunyikan.",
     "loading": "Memuatkan",
     "updated": "Dikemas kini {{when}}",
     "offline": "Tidak dapat menghubungi pelayan. Semak sambungan anda, kemudian cuba lagi.",
@@ -28,7 +26,8 @@
     "myReports": "Laporan saya",
     "assistant": "Pembantu",
     "admin": "Pentadbir",
-    "settings": "Tetapan"
+    "settings": "Tetapan",
+    "drive": "Rondaan & Rakam"
   },
   "scope": {
     "label": "Skop",
@@ -152,16 +151,58 @@
     "levelAndAbove": "{{level}} dan ke atas",
     "filters": "Penapis",
     "showResolved": "Papar yang selesai",
-    "hideDemo": "Sembunyikan data demo",
     "showWarnings": "Papar amaran cuaca",
     "source": "Sumber",
     "anySource": "Semua sumber",
     "anyClass": "Semua kelas jalan",
     "since": "Dilaporkan sejak",
-    "demoModel": "Ramalan ini daripada model yang kebanyakannya dilatih dengan data demo. Anggap ia sebagai demonstrasi.",
     "truncated": "Terlalu banyak item untuk dipaparkan sekali gus. Zum masuk untuk melihat semuanya.",
     "noRoadHere": "Tiada jalan dalam peta dalam lingkungan 50 m dari titik itu.",
-    "roadHint": "Zum masuk dan pilih mana-mana jalan untuk melihat siapa yang menyelenggaranya."
+    "roadHint": "Zum masuk dan pilih mana-mana jalan untuk melihat siapa yang menyelenggaranya.",
+    "period": "Tunjuk",
+    "periodOpen": "Terbuka sekarang",
+    "periodYear": "12 bulan lalu",
+    "showTraffic": "Tunjuk kelajuan trafik",
+    "warningsBanner_one": "{{count}} amaran aktif di Perak",
+    "warningsBanner_other": "{{count}} amaran aktif di Perak",
+    "warningsUpdated": "Amaran disemak {{ago}}",
+    "warningKind": {
+      "FLOOD": "Amaran banjir",
+      "WEATHER": "Amaran cuaca"
+    },
+    "legendFlood": "Kawasan amaran banjir",
+    "legendWeather": "Kawasan amaran cuaca",
+    "legendTraffic": "Trafik: hijau lancar, merah perlahan",
+    "trafficTip": "{{road}}: {{speed}} km/j (biasa {{freeflow}} km/j), {{ago}}",
+    "live": "Langsung",
+    "updatedAgo": "dikemas kini {{ago}}",
+    "feedTitle": "Aktiviti langsung",
+    "feedEmpty": "Tiada yang baharu dalam dua minggu lalu.",
+    "showFeed": "Aktiviti",
+    "hideFeed": "Sembunyi aktiviti",
+    "feed": {
+      "CREATE": "{{hazard}} direkodkan di {{road}}",
+      "CONFIRM": "{{hazard}} di {{road}} dilaporkan lagi",
+      "STATUS": "{{hazard}} di {{road}}: kini {{status}}",
+      "MERGE": "{{hazard}} pendua digabung di {{road}}",
+      "warning": "{{severity}}: {{area}}",
+      "driveActive": "Rondaan pegawai sedang berjalan, {{km}} km diimbas",
+      "driveEnded_one": "Rondaan pegawai selesai: {{km}} km, {{count}} bahaya ditemui",
+      "driveEnded_other": "Rondaan pegawai selesai: {{km}} km, {{count}} bahaya ditemui",
+      "via": "melalui {{source}}"
+    },
+    "summary": {
+      "label": "Perak sepintas lalu",
+      "openPotholes": "Lubang jalan terbuka",
+      "openOther": "Bahaya lain terbuka",
+      "overdue": "Lewat tarikh akhir",
+      "potholes12mo": "Lubang jalan, 12 bulan lalu",
+      "today": "Direkodkan hari ini",
+      "driveKm": "Km diimbas hari ini",
+      "toVerify": "Temuan rondaan untuk disahkan",
+      "warnings": "Amaran aktif",
+      "dataUpdated": "Data dikemas kini {{ago}}"
+    }
   },
   "referral": {
     "provisional": "Sementara",
@@ -482,7 +523,7 @@
     "NEWS": "Berita",
     "OFFICER": "Pegawai",
     "SOCIAL": "Media sosial",
-    "SYNTHETIC": "Data demo"
+    "DRIVE": "Rondaan pegawai"
   },
   "report": {
     "step": "Langkah {{n}} daripada {{of}}",
@@ -768,16 +809,6 @@
     "emptyTitle": "Belum ada laporan",
     "emptyBody": "Bahaya yang anda laporkan dipaparkan di sini, bersama kemajuan pembaikannya."
   },
-  "deadline": {
-    "assumed": "(andaian)",
-    "basis": {
-      "FEDERAL": "Terma jalan persekutuan JKR: ditampal dalam 24 jam, dibaiki dalam 3 hari.",
-      "STATE": "Nilai sementara sehingga JKR Negeri mengesahkan terma jalan negeri.",
-      "MUNICIPAL": "Nilai sementara sehingga pihak berkuasa tempatan mengesahkan termanya.",
-      "EXPRESSWAY": "Nilai sementara (terma persekutuan) sehingga LLM mengesahkan terma konsesi.",
-      "UNKNOWN": "Belum ada peraturan tarikh akhir untuk kelas jalan ini."
-    }
-  },
   "feedback": {
     "question": "Adakah keutamaan jalan ini nampak betul?",
     "agree": "Nampak betul",
@@ -795,5 +826,50 @@
     "thanks": "Terima kasih. Pandangan anda direkodkan.",
     "youAgreed": "Anda kata ini nampak betul. Anda boleh tukar jawapan.",
     "youDisagreed": "Anda kata: {{reason}}. Anda boleh tukar jawapan."
+  },
+  "drive": {
+    "title": "Rondaan & Rakam",
+    "intro": "Imbas jalan dengan kamera telefon semasa memandu. Telefon menyemak satu bingkai setiap 25 m dan AI mencari lubang jalan, pokok tumbang dan lubang benam.",
+    "safety": "Penumpang yang patut memegang dan menggunakan telefon. Jangan gunakannya semasa memandu.",
+    "start": "Mula rondaan",
+    "end": "Tamat rondaan",
+    "starting": "Sedang bermula…",
+    "pothole": "Lubang di sini",
+    "potholeHint": "Ambil foto sekarang dan rekod lubang jalan di lokasi anda, tanpa AI.",
+    "gps": {
+      "waiting": "Menunggu GPS…",
+      "coarse": "GPS kurang tepat (±{{m}} m). Bingkai menunggu isyarat lebih baik.",
+      "ok": "GPS baik (±{{m}} m)",
+      "denied": "Lokasi disekat. Benarkan lokasi untuk laman ini dalam tetapan pelayar.",
+      "unavailable": "Peranti ini tidak dapat berkongsi lokasinya."
+    },
+    "status": {
+      "scanning": "Mengimbas: satu bingkai setiap 25 m",
+      "paused": "Dijeda: tidak bergerak",
+      "sending": "Menyemak bingkai…",
+      "aiOff": "Semakan AI hari ini sudah habis. Teruskan memandu dan guna Lubang di sini.",
+      "aiError": "Semakan AI gagal. Cuba lagi dengan bingkai seterusnya."
+    },
+    "stats": {
+      "distance": "Jarak",
+      "checked": "Bingkai disemak",
+      "found": "Ditemui",
+      "budget": "Baki semakan AI hari ini"
+    },
+    "found": "Ditemui",
+    "recent": "Ditemui dalam rondaan ini",
+    "none": "Belum ada yang ditemui.",
+    "outcome": {
+      "created": "{{hazard}} baharu direkodkan ({{ref}}), menunggu pengesahan",
+      "confirmed": "{{hazard}} sudah direkodkan ({{ref}}): disahkan lagi",
+      "off_road": "Bahaya dilihat tetapi bukan di jalan yang dipetakan, jadi tidak direkodkan",
+      "gps_too_coarse": "Bahaya dilihat tetapi GPS kurang tepat untuk meletakkannya"
+    },
+    "manualSaved": "Lubang jalan direkodkan ({{ref}}). Pegawai akan mengesahkannya.",
+    "manualConfirmed": "Sudah direkodkan ({{ref}}): disahkan lagi.",
+    "ended": "Rondaan selesai: {{km}} km, {{frames}} bingkai disemak, {{found}} ditemui.",
+    "verifyHint": "Temuan rondaan disimpan sebagai Dilaporkan. Sahkan dari peta langsung (tapis Sumber: Rondaan pegawai).",
+    "openMap": "Buka peta langsung",
+    "wakeLock": "Kekalkan skrin menyala semasa memandu."
   }
 }

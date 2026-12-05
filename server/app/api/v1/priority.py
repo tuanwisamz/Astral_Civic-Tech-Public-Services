@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import db
+from app.core import cache, db
 from app.core.auth import STAFF, CurrentUser, require_role
 from app.core.db import get_session
 from app.core.errors import ApiError
@@ -74,10 +74,23 @@ async def _profile(session: AsyncSession, profile_id: str | None) -> dict:
     return await ranking.default_profile(session)
 
 
+RANKING_TTL_S = 60
+
+
 async def _ranked(session, user, weights, state, district, road_class, owner_agency_id, limit, offset):
+    """Ranking every road in scope is the heaviest query in the app (load test: p95 17 s at 25
+    users). People with the same scope, filters and weights share one answer for up to 60 s; it is
+    rebuilt at once when any incident changes. Rows are copied out, so callers may annotate them."""
     sc = await scope.for_user(session, user)
     req_sql, req_params = scope.requested(state, district, road_class, owner_agency_id)
-    return await ranking.rank(session, weights, sc.sql, req_sql, {**sc.params, **req_params}, limit, offset)
+    params = {**sc.params, **req_params}
+    key = ("priority", sc.sql, req_sql, tuple(sorted(params.items(), key=str)),
+           json.dumps(weights, sort_keys=True), limit, offset)
+    mark = await cache.incident_mark(session)
+    items, total = await cache.cached(
+        key, RANKING_TTL_S, mark, lambda: ranking.rank(session, weights, sc.sql, req_sql, params, limit, offset)
+    )
+    return [dict(i) for i in items], total
 
 
 @router.get("/priority")
