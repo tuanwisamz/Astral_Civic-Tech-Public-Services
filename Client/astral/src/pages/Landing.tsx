@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
 
 import { GuestOnly } from '../app/guards'
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { HazardIcon } from '../components/ui/HazardIcon'
 import { RoutePlate } from '../components/ui/RoutePlate'
 import { HAZARD_TYPES, HAZARDS } from '../lib/hazards'

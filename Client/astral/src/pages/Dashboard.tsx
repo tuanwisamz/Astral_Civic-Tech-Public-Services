@@ -4,7 +4,7 @@ import { Link } from 'react-router'
 
 import { useApi } from '../app/auth'
 import { useScope } from '../app/scope'
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { HazardIcon } from '../components/ui/HazardIcon'
 import { ReferralStatus } from '../components/ui/ReferralStatus'
 import { RoutePlate } from '../components/ui/RoutePlate'

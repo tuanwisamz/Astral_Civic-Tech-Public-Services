@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { useApi } from '../app/auth'
 import { AssumedDeadline } from '../components/ui/AssumedDeadline'
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { HazardLabel } from '../components/ui/HazardIcon'
 import { RoutePlate } from '../components/ui/RoutePlate'
 import { ErrorBox, Loading } from '../components/ui/Status'

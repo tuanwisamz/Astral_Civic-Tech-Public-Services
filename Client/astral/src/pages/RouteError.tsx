@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { isRouteErrorResponse, Link, useRouteError } from 'react-router'
 
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { EmptyState } from '../components/ui/Status'
 
 /** Replaces React Router's developer error page with one in the product's voice. */

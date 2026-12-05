@@ -584,6 +584,5 @@ async def environment(_: CurrentUser = Depends(require_role("admin"))):
         "app_env": s.app_env,
         "gemini_vision": s.gemini_model_vision,
         "gemini_lite": s.gemini_model_lite,
-        "reddit_configured": bool(s.reddit_client_id),
         "tomtom_configured": bool(s.tomtom_api_key),
     }

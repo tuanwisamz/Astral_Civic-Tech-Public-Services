@@ -4,11 +4,11 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
 import { AUTH_CONFIGURED } from '../../app/auth'
-import { safeRedirect } from '../../app/guards'
+import { safeRedirect } from '../../app/redirect'
 import { Button } from '../../components/ui/Button'
 import { Field } from '../../components/ui/Field'
-import { clerkError, type FormError } from '../../lib/clerkErrors'
-import { AuthHeading, AuthNotConnected, fieldError, FormAlert, GoogleButton, OrDivider } from './shared'
+import { clerkError, fieldError, type FormError } from '../../lib/clerkErrors'
+import { AuthHeading, AuthNotConnected, FormAlert, GoogleButton, OrDivider } from './shared'
 
 function SignInForm() {
   const { t } = useTranslation()

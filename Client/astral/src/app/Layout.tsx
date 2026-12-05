@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router'
 
 import { LanguageToggle } from '../components/LanguageToggle'
 import { Onboarding } from '../components/Onboarding'
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { RoleBadge } from '../components/ui/RoleBadge'
 import { DemoBadge, Loading } from '../components/ui/Status'
 import { formatRelative } from '../lib/format'

@@ -2,14 +2,10 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router'
 
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { EmptyState, Loading } from '../components/ui/Status'
 import { isStaff, landingFor, useAuthState, type Role } from './auth'
-
-/** Only same-site paths are accepted as a return target, so ?redirect= can't send people elsewhere. */
-export function safeRedirect(value: string | null): string | null {
-  return value && value.startsWith('/') && !value.startsWith('//') ? value : null
-}
+import { safeRedirect } from './redirect'
 
 function NotConfigured() {
   const { t } = useTranslation()

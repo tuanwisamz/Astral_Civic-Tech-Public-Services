@@ -7,8 +7,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: astral
+    # 55432, not 54322: Windows (Hyper-V/WinNAT) often reserves 54241-54340, so 54322 can fail to bind.
     ports:
-      - "54322:5432"
+      - "55432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
 

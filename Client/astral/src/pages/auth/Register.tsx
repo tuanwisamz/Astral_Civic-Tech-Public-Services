@@ -7,8 +7,8 @@ import { AUTH_CONFIGURED } from '../../app/auth'
 import { Button } from '../../components/ui/Button'
 import { Field } from '../../components/ui/Field'
 import { useToast } from '../../components/ui/Toast'
-import { clerkError, type FormError } from '../../lib/clerkErrors'
-import { AuthHeading, AuthNotConnected, fieldError, FormAlert, GoogleButton, OrDivider } from './shared'
+import { clerkError, fieldError, type FormError } from '../../lib/clerkErrors'
+import { AuthHeading, AuthNotConnected, FormAlert, GoogleButton, OrDivider } from './shared'
 
 // Email and password only: the spec asks for minimal personal data (FR-ACC-02, NFR-03).
 // Every new account is public; staff roles come from an admin (spec §3).

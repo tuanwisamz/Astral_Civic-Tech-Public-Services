@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { useApi } from '../app/auth'
-import { buttonClass } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { HazardIcon } from '../components/ui/HazardIcon'
 import { EmptyState, ErrorBox, Loading } from '../components/ui/Status'
 import { formatRelative } from '../lib/format'

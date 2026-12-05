@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, type ReactNode } from 'react'
 import { createBrowserRouter, Outlet, RouterProvider } from 'react-router'
 
-import { ToastProvider } from '../components/ui/Toast'
+import { ToastProvider } from '../components/ui/ToastProvider'
 import AuthLayout from '../pages/auth/AuthLayout'
 import ForgotPassword from '../pages/auth/ForgotPassword'
 import Register from '../pages/auth/Register'
@@ -10,10 +10,10 @@ import SignIn from '../pages/auth/SignIn'
 import SsoCallback from '../pages/auth/SsoCallback'
 import Landing from '../pages/Landing'
 import RouteError from '../pages/RouteError'
-import { AuthProvider } from './auth'
+import { AuthProvider } from './AuthProvider'
 import { Home, RequireRole, RequireSignIn } from './guards'
 import Layout from './Layout'
-import { ScopeProvider } from './scope'
+import { ScopeProvider } from './ScopeProvider'
 
 // App pages load on demand so the landing and sign-in pages don't wait for Leaflet and Recharts.
 const Admin = lazy(() => import('../pages/Admin'))

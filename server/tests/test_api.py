@@ -368,6 +368,7 @@ def test_decompression_bomb_is_refused_not_a_crash(api):
     assert photo_check(c, token=token).status_code == 503  # the refusal didn't spend the token
 
 
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")  # the huge canvas is the point
 def test_huge_canvas_under_pillows_limit_is_refused(api):
     res = photo_check(api("public"), photo=_blank_png(12_000))  # 144 MP: Pillow only warns, ~300 MB to decode
     assert res.status_code == 422 and res.json()["error"]["code"] == "VALIDATION_ERROR"

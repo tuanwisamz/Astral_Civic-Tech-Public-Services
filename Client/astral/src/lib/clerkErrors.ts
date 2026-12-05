@@ -45,3 +45,7 @@ export function clerkError(err: unknown, t: TFunction): FormError {
   const field = (first?.meta?.paramName && PARAM_FIELD[first.meta.paramName]) || 'form'
   return { field, message: first?.longMessage ?? first?.message ?? t('auth.errors.generic') }
 }
+
+/** The message for one field, if the error belongs to it. */
+export const fieldError = (error: FormError | null, field: FormError['field']) =>
+  error?.field === field ? error.message : undefined

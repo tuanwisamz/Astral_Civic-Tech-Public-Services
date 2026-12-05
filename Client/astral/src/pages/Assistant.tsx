@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
 import { useApi } from '../app/auth'
-import { Button, buttonClass } from '../components/ui/Button'
+import { Button } from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { ErrorBox } from '../components/ui/Status'
 
 interface Answer {

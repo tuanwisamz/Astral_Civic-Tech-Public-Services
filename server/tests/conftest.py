@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.core.config import get_settings
 
 SERVER = Path(__file__).resolve().parents[1]
-ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL", "postgresql://postgres:postgres@localhost:54322/postgres")
+ADMIN_URL = os.environ.get("TEST_DATABASE_ADMIN_URL", "postgresql://postgres:postgres@localhost:55432/postgres")
 TEST_DB = "astral_test"
 TEST_URL = ADMIN_URL.rsplit("/", 1)[0] + f"/{TEST_DB}"
 RESET_TABLES = (
@@ -45,7 +45,6 @@ BLANK = {
     "SUPABASE_URL": "",
     "SUPABASE_SERVICE_KEY": "",
     "TOMTOM_API_KEY": "",
-    "REDDIT_CLIENT_ID": "",
     "CRON_SECRET": "test-secret",
 }
 

@@ -18,7 +18,7 @@ const PLATE_ON_DARK: Partial<Record<RoadClass, string>> = {
   EXPRESSWAY: 'bg-kerb text-asphalt border-2 border-kerb shadow-[inset_0_0_0_1.5px_var(--color-asphalt)]',
 }
 
-export function plateLabel(roadClass: RoadClass, ref: string | null): string | null {
+function plateLabel(roadClass: RoadClass, ref: string | null): string | null {
   if (!ref) return null
   // OSM stores federal refs as bare numbers; show them the way JKR writes them.
   return roadClass === 'FEDERAL' && /^\d/.test(ref) ? `FT${ref}` : ref

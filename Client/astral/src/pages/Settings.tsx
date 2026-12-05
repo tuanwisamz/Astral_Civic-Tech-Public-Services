@@ -4,7 +4,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AUTH_CONFIGURED, useApi, useAuthState } from '../app/auth'
-import { useLanguage } from '../components/LanguageToggle'
+import { useLanguage } from '../i18n/useLanguage'
 import { Button } from '../components/ui/Button'
 import { Field } from '../components/ui/Field'
 import { ErrorBox, Loading } from '../components/ui/Status'

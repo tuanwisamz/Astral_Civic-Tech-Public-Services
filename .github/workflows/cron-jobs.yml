@@ -39,8 +39,8 @@ jobs:
             "30 20 * * *")  echo "jobs=cleanup" >> "$GITHUB_OUTPUT" ;;
             *)              echo "jobs=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
           esac
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip

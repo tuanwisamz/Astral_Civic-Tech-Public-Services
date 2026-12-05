@@ -44,7 +44,7 @@
   - Do **not** use `gemini-2.5-*` (scheduled shutdown 16 Oct 2026). Keep model IDs in environment variables.
 - **Machine learning:** one gradient-boosting classifier per hazard (scikit-learn), with a rule-based baseline until enough labelled data exists
 - **AI agent:** Gemini "Decision Assistant" with read-only function tools
-- **External APIs:** data.gov.my, Open-Meteo, TomTom Traffic, Nominatim, Google News RSS, Reddit API
+- **External APIs:** data.gov.my, Open-Meteo, TomTom Traffic, Nominatim, Google News RSS
 
 ### Hosting (free)
 
@@ -80,7 +80,7 @@ flowchart LR
     MET[data.gov.my weather, warnings, flood]
     OM[Open-Meteo rainfall & wind]
     TT[TomTom Traffic Flow]
-    NEWS[Google News RSS + Reddit]
+    NEWS[Google News RSS]
   end
 
   P --> FE
@@ -513,7 +513,7 @@ create table job_runs (
 | `weather` | Open-Meteo forecast + archive per 0.1° cell, several coordinates per request | Daily 04:40 | Well under 10k/day |
 | `flood` (P1) | data.gov.my `/flood-warning` | Hourly, at :15 | Small |
 | `traffic` (P1) | TomTom Flow Segment Data, top 50 priority segments + 20 around UTP | Hourly, at :15 | About 1,680 of 2,500/day |
-| `news` | Google News RSS (BM + EN keywords); Reddit when `REDDIT_CLIENT_ID` is set | Hourly, at :15 | About 100–300 Gemini Flash-Lite calls/day |
+| `news` | Google News RSS (BM + EN keywords) | Hourly, at :15 | About 100–300 Gemini Flash-Lite calls/day |
 | `cleanup` | Internal: unused photos, old snapshots, expired tokens, dead job runs | Daily 04:30 | — |
 | `priority` | Internal: refresh `segment_components` | By hand (Admin page); the nightly model run also refreshes it | — |
 | Nightly model | `python -m app.ml.models` in `ml-nightly.yml` | Daily 02:00 | — |
@@ -532,7 +532,7 @@ create table job_runs (
 4. **Geocode** with Nominatim (country `my`, 1 request/second), then snap to the nearest segment within 200 m.
 5. Create an incident (`source=NEWS`, status `REPORTED`) or an accident record. An officer verifies it.
 6. Store only the title, URL and extracted fields, never full article text.
-7. Reddit uses the official API within its free terms. X is excluded (paid API); Facebook and TikTok scraping are excluded (terms of service).
+7. Social media is excluded: X needs a paid API, and scraping Facebook or TikTok breaks their terms of service.
 
 **Backfill for the real-world check** (`scripts/backfill_news.py`):
 - It runs the same steps 1–4 over past 30-day windows. It uses the Google News `after:`/`before:` filters and covers 12 months, ending 7 days ago so it never overlaps the hourly job.
@@ -734,7 +734,6 @@ GEMINI_API_KEY=...
 GEMINI_MODEL_VISION=gemini-3.6-flash
 GEMINI_MODEL_LITE=gemini-3.5-flash-lite
 TOMTOM_API_KEY=...                   # optional: the traffic job skips itself without it
-REDDIT_CLIENT_ID=... / REDDIT_CLIENT_SECRET=...   # optional
 NOMINATIM_USER_AGENT=smart-analysis-road/1.0 (contact email)
 CRON_SECRET=...
 FRONTEND_ORIGIN=https://<app>.netlify.app

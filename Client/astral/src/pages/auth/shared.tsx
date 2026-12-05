@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 
-import { buttonClass } from '../../components/ui/Button'
+import { buttonClass } from '../../components/ui/buttonClass'
 import type { FormError } from '../../lib/clerkErrors'
 
 export function AuthHeading({ title, body }: { title: string; body?: ReactNode }) {
@@ -19,9 +19,6 @@ export function FormAlert({ error }: { error: FormError | null }) {
   if (!error || error.field !== 'form') return null
   return <p role="alert" className="mb-6 border-l-4 border-overdue pl-3 text-sm">{error.message}</p>
 }
-
-export const fieldError = (error: FormError | null, field: FormError['field']) =>
-  error?.field === field ? error.message : undefined
 
 export function OrDivider() {
   const { t } = useTranslation()

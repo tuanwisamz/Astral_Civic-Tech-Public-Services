@@ -22,3 +22,8 @@ dist/
 # Data downloads
 data/raw/
 *.osm.pbf
+
+markdown-live-index.json
+
+# Editor state written by the Markdown Live extension
+.vscode/markdown-live-*.json

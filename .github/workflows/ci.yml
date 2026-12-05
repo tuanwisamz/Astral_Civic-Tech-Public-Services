@@ -16,7 +16,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
         ports:
-          - 54322:5432
+          - 55432:5432
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     defaults:
@@ -24,10 +24,10 @@ jobs:
         working-directory: server
     env:
       APP_ENV: test
-      TEST_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:54322/postgres
+      TEST_DATABASE_ADMIN_URL: postgresql://postgres:postgres@localhost:55432/postgres
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: pip
@@ -42,8 +42,8 @@ jobs:
       run:
         working-directory: Client/astral
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

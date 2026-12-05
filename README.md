@@ -17,7 +17,7 @@ on real data (no demo data).
 One-time setup:
 
 ```powershell
-docker compose up -d                                   # PostGIS on localhost:54322
+docker compose up -d                                   # PostGIS on localhost:55432
 Copy-Item server\.env.example server\.env              # then set DEV_AUTH_ROLE=officer, DEV_AUTH_STATE=A
 Copy-Item Client\astral\.env.example Client\astral\.env.local
 .venv\Scripts\python -m pip install -r server\requirements-dev.txt

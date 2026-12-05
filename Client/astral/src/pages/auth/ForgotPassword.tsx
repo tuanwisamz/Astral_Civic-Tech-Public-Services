@@ -7,8 +7,8 @@ import { AUTH_CONFIGURED } from '../../app/auth'
 import { Button } from '../../components/ui/Button'
 import { Field } from '../../components/ui/Field'
 import { useToast } from '../../components/ui/Toast'
-import { clerkError, type FormError } from '../../lib/clerkErrors'
-import { AuthHeading, AuthNotConnected, fieldError, FormAlert } from './shared'
+import { clerkError, fieldError, type FormError } from '../../lib/clerkErrors'
+import { AuthHeading, AuthNotConnected, FormAlert } from './shared'
 
 // FR-ACC-03: email → reset code → code + new password → signed in.
 function ForgotPasswordForm() {

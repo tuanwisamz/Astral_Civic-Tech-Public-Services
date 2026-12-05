@@ -1,9 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
-export interface ToastAction {
-  label: string
-  onClick: () => void
-}
+import { ToastContext, type ShowToast, type ToastAction } from './Toast'
 
 interface Toast {
   message: string
@@ -11,15 +8,11 @@ interface Toast {
   ms: number
 }
 
-type Show = (message: string, action?: ToastAction, ms?: number) => void
-
-const ToastContext = createContext<Show>(() => {})
-
 /** Confirms an action in its own words ("Marked verified"); an optional action such as Undo
  * stays available until the toast clears (10 s for undo, spec §9.1 Learning). */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Toast | null>(null)
-  const show = useCallback<Show>((message, action, ms = action ? 10_000 : 4000) => setToast({ message, action, ms }), [])
+  const show = useCallback<ShowToast>((message, action, ms = action ? 10_000 : 4000) => setToast({ message, action, ms }), [])
 
   useEffect(() => {
     if (!toast) return
@@ -46,5 +39,3 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext.Provider>
   )
 }
-
-export const useToast = () => useContext(ToastContext)

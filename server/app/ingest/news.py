@@ -263,7 +263,6 @@ async def save(
 
 @job("news")
 async def news(session: AsyncSession) -> JobResult:
-    settings = get_settings()
     async with client() as http:
         new = (await candidates(session, http))[:MAX_GEMINI_PER_RUN]
         linked = calls = 0
@@ -284,8 +283,7 @@ async def news(session: AsyncSession) -> JobResult:
                 continue  # Gemini unavailable: not stored, so the next run tries this item again
             await record(session, url, c, extracted, status, incident_id=incident_id, accident_id=accident_id)
             await session.commit()
-    note = None if settings.reddit_client_id else "Reddit skipped: REDDIT_CLIENT_ID is not set"
-    return JobResult(items=linked, quota_used=calls, note=note)
+    return JobResult(items=linked, quota_used=calls)
 
 
 def event_day(value: str | None, fallback: datetime | None) -> date:
